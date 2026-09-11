@@ -164,6 +164,19 @@ describe("sessions api", () => {
     expect(list.currentId).toBe(body.session.id);
   });
 
+  test("a new session keeps the adapters mate booted with", async () => {
+    const { app, store } = await build();
+    // Live adapters, as `index.ts` records them after the ports come up. The status is a fact about
+    // the process, not the session, and it is volatile, so no replay would ever put it back.
+    store.setAdapters({ ableton: "mcp", splice: "mcp", brain: "anthropic" });
+
+    const res = await post(app, "/sessions", { name: "wednesday" });
+    expect(res.status).toBe(200);
+    const body = ResumeSessionResponseSchema.parse(await res.json());
+    expect(body.state.adapters).toEqual({ ableton: "mcp", splice: "mcp", brain: "anthropic" });
+    expect(store.getAdapters()).toEqual({ ableton: "mcp", splice: "mcp", brain: "anthropic" });
+  });
+
   test("POST /sessions with no body names the session after its start time", async () => {
     const { app } = await build();
     const res = await post(app, "/sessions");

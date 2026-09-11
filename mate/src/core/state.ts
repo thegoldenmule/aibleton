@@ -46,9 +46,17 @@ export class StateStore {
     for (const event of events) this.state = applyMateEvent(this.state, event, this.fold);
   }
 
-  /** Back to boot, emitting nothing: what a session switch does before its replay. */
+  /**
+   * Back to boot, emitting nothing: what a session switch does before its replay.
+   *
+   * The adapters survive it. Which Ableton, Splice and brain mate is talking
+   * to is a fact about the *process*, decided once at startup, not about the
+   * session: `adapters` is volatile, so no replay would put it back, and
+   * without this the switch would report every adapter as a stub until the
+   * next restart.
+   */
   reset(): void {
-    this.state = emptyState();
+    this.state = { ...emptyState(), adapters: this.state.adapters };
   }
 
   getDaw(): DawState | null {
