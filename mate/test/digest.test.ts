@@ -4,7 +4,7 @@ import { silentLogger } from "../src/log.ts";
 import { FixtureSpliceAdapter } from "../src/ports/splice/stub.ts";
 import { songDigest } from "../src/songwriting/digest.ts";
 import { resolveSong } from "../src/songwriting/resolve.ts";
-import { setPlacement } from "../src/songwriting/edit.ts";
+import { addPart, setPlacement } from "../src/songwriting/edit.ts";
 import { fixtureSong } from "./helpers/song.ts";
 
 /** The fixture song with every slot searched, so candidates and picks are real. */
@@ -48,6 +48,16 @@ describe("songDigest", () => {
 
     const rested = setPlacement(song, "bass-p", 1, false);
     expect(songDigest(rested).tracks.find((t) => t.partId === "bass-p")!.plays).toBe("0, 2-3");
+  });
+
+  test("a part that plays nowhere yet digests as a track with empty plays and no slots", async () => {
+    const song = await fixtureSong();
+    const { song: withKeys } = addPart(song, { role: "keys", name: "Rhodes", occurrences: [] });
+    const d = songDigest(withKeys);
+    expect(d.counts.tracks).toBe(songDigest(song).counts.tracks + 1);
+    expect(d.counts.slots).toBe(songDigest(song).counts.slots);
+    expect(d.tracks.at(-1)).toMatchObject({ partId: "keys-rhodes", name: "Rhodes", role: "keys", plays: "", liveName: null });
+    expect(d.slots.some((s) => s.partId === "keys-rhodes")).toBe(false);
   });
 
   test("counts candidates instead of carrying them, and names the pick", async () => {

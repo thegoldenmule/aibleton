@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import {
+  AddPartRequestSchema,
   ComposeSongRequestSchema,
   PickSlotRequestSchema,
   SetPlacementRequestSchema,
   type ActiveSongResponse,
+  type AddPartResponse,
   type ArrangeSongResponse,
   type DeleteSongResponse,
   type DownloadSongResponse,
@@ -16,7 +18,7 @@ import type { Logger } from "../../log.ts";
 import { ModelRefusedError } from "../../core/anthropic.ts";
 import { describeStep } from "../../songwriting/arrange.ts";
 import { downloadPlan } from "../../songwriting/download.ts";
-import { LastTrackError, OccurrenceNotFoundError, TrackNotFoundError } from "../../songwriting/edit.ts";
+import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError } from "../../songwriting/edit.ts";
 import { EmptyLibraryError } from "../../songwriting/pick.ts";
 import { NotACandidateError, SlotNotFoundError } from "../../songwriting/resolve.ts";
 import type { SongService } from "../../songwriting/service.ts";
@@ -179,16 +181,38 @@ export function songRoutes(deps: SongRouteDeps): Hono {
     return c.json(body);
   });
 
-  /** Drop a part from the song: its track, its slots and placements. The last track cannot go. */
-  r.delete("/songs/:id/tracks/:partId", async (c) => {
+  /**
+   * Bring a new part into the song and search Splice for its slots. Free.
+   * Slow-ish for the same reason resolve is, and like resolve it gets a signal
+   * of its own: the part is saved before the search starts, and a browser that
+   * goes away mid-search should not leave it half-searched.
+   */
+  r.post("/songs/:id/parts", async (c) => {
+    const loaded = await load(c);
+    if ("error" in loaded) return loaded.error;
+    const parsed = AddPartRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "body must be { role, name?, brief?, occurrences? }", issues: parsed.error.issues }, 400);
+    try {
+      const out = await deps.songs.addPart(loaded.song, parsed.data, new AbortController().signal);
+      const body: AddPartResponse = { song: out.song, partId: out.part.id, failedSlotIds: out.failedSlotIds };
+      return c.json(body);
+    } catch (err) {
+      if (err instanceof InvalidPartError) return c.json({ error: err.message }, 400);
+      if (err instanceof OccurrenceNotFoundError) return c.json({ error: err.message }, 404);
+      throw err;
+    }
+  });
+
+  /** Drop a part from the song: its track, its slots and placements. The last part cannot go. */
+  r.delete("/songs/:id/parts/:partId", async (c) => {
     const loaded = await load(c);
     if ("error" in loaded) return loaded.error;
     try {
-      const body: SongResponse = { song: await deps.songs.removeTrack(loaded.song, c.req.param("partId")) };
+      const body: SongResponse = { song: await deps.songs.removePart(loaded.song, c.req.param("partId")) };
       return c.json(body);
     } catch (err) {
-      if (err instanceof TrackNotFoundError) return c.json({ error: err.message }, 404);
-      if (err instanceof LastTrackError) return c.json({ error: err.message }, 409);
+      if (err instanceof PartNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof LastPartError) return c.json({ error: err.message }, 409);
       throw err;
     }
   });
@@ -204,7 +228,7 @@ export function songRoutes(deps: SongRouteDeps): Hono {
       const body: SongResponse = { song: await deps.songs.setPlacement(loaded.song, partId, occurrence, plays) };
       return c.json(body);
     } catch (err) {
-      if (err instanceof TrackNotFoundError || err instanceof OccurrenceNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof PartNotFoundError || err instanceof OccurrenceNotFoundError) return c.json({ error: err.message }, 404);
       throw err;
     }
   });

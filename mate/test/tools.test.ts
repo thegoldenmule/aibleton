@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { isReadOnlyTool, toolDefinitions, toolToAction } from "../src/intelligence/tools/index.ts";
 
 const names = (ctx?: Parameters<typeof toolDefinitions>[0]) => toolDefinitions(ctx).map((t) => t.name);
-const SONG_EDIT = ["clear_active_song", "resolve_song", "pick_slot", "set_placement", "remove_track", "arrange_song"];
+const SONG_EDIT = ["clear_active_song", "resolve_song", "pick_slot", "set_placement", "add_part", "remove_part", "arrange_song"];
 
 describe("toolDefinitions", () => {
   test("with no song, compose is the only song tool on offer", () => {
@@ -10,8 +10,25 @@ describe("toolDefinitions", () => {
     expect(list).toContain("compose_song");
     for (const n of [...SONG_EDIT, "get_slot_candidates"]) expect(list).not.toContain(n);
     // The Live tools are always there: a song is not a precondition for playing along.
-    expect(list).toContain("create_midi_track");
+    expect(list).toContain("set_tempo");
     expect(list).toContain("get_session");
+  });
+
+  test("mate never writes music: no tool in any context makes a MIDI track, a clip, notes or loads an instrument", () => {
+    // These were tools once. A bass line the drummer wants is a song part (add_part), never a
+    // track made by hand — and the four never worked anyway: the guard refused a clip on a track
+    // that did not exist yet, leaving one empty MIDI track behind.
+    for (const ctx of [
+      { songTools: true, hasSong: true, libraryTools: true },
+      { songTools: true, hasSong: false, libraryTools: true },
+      { songTools: false, hasSong: true },
+      { songTools: false, hasSong: false },
+    ]) {
+      expect(names(ctx).filter((n) => /create_midi_track|create_clip|add_notes|load_drum_kit|instrument|midi|notes/.test(n))).toEqual([]);
+    }
+    for (const n of ["create_midi_track", "create_clip", "add_notes", "load_drum_kit"]) expect(toolToAction(n, { track: 0, slot: 0 })).toBeNull();
+    // What is left of the Live side: transport, tempo, and firing a clip on a track mate built.
+    expect(names().filter((n) => !/^(get_|splice_|schedule_)/.test(n))).toEqual(["set_tempo", "fire_clip", "start_playback", "stop_playback"]);
   });
 
   test("with a song, the editing tools are on offer and compose is not", () => {
@@ -50,9 +67,26 @@ describe("song tool calls become actions", () => {
     expect(toolToAction("resolve_song", {})).toEqual({ type: "resolveSong" });
     expect(toolToAction("pick_slot", { slot_id: "bass-p:a", sound_uuid: "u1" })).toEqual({ type: "pickSlot", slotId: "bass-p:a", soundUuid: "u1" });
     expect(toolToAction("set_placement", { part_id: "bass-p", occurrence: 2, plays: false })).toEqual({ type: "setPlacement", partId: "bass-p", occurrence: 2, plays: false });
-    expect(toolToAction("remove_track", { part_id: "guitar-strat" })).toEqual({ type: "removeTrack", partId: "guitar-strat" });
+    expect(toolToAction("remove_part", { part_id: "guitar-strat" })).toEqual({ type: "removePart", partId: "guitar-strat" });
+    // The old name is gone, not aliased: a stale tool call must fail loudly rather than drop a part.
+    expect(toolToAction("remove_track", { part_id: "guitar-strat" })).toBeNull();
     expect(toolToAction("arrange_song", {})).toEqual({ type: "arrangeSong" });
     expect(toolToAction("no_such_tool", {})).toBeNull();
+  });
+
+  test("add_part carries only what the model said, with the occurrences as whole numbers", () => {
+    expect(toolToAction("add_part", { role: "keys" })).toEqual({ type: "addPart", role: "keys" });
+    // Blank optionals are left out, so the edit's own defaults apply rather than "".
+    expect(toolToAction("add_part", { role: " bass ", name: "  ", brief: "", occurrences: null })).toEqual({ type: "addPart", role: "bass" });
+    expect(toolToAction("add_part", { role: "keys", name: " Rhodes ", brief: "warm chords", occurrences: [1, "3", 2.7] })).toEqual({
+      type: "addPart",
+      role: "keys",
+      name: "Rhodes",
+      brief: "warm chords",
+      occurrences: [1, 3, 2],
+    });
+    // An empty list is a real answer — a part that plays nowhere yet — and survives as one.
+    expect(toolToAction("add_part", { role: "fx", occurrences: [] })).toEqual({ type: "addPart", role: "fx", occurrences: [] });
   });
 });
 
@@ -140,7 +174,7 @@ describe("library tools", () => {
       { songTools: false, hasSong: true, libraryTools: false },
       { songTools: false, hasSong: false },
     ]) {
-      // Anything naming a band or a template; `remove_track` is a song part and not one of these.
+      // Anything naming a band or a template; `remove_part` is a song part and not one of these.
       const libraryish = names(ctx).filter((n) => /band|template/.test(n));
       expect(libraryish.filter((n) => /delete|remove/.test(n))).toEqual([]);
     }

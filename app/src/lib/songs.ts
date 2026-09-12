@@ -55,7 +55,7 @@ export function downloadSong(id: string): Promise<DownloadSongResponse> {
   return request(`/songs/${encodeURIComponent(id)}/download`, DownloadSongResponseSchema, { method: "POST" });
 }
 
-/** Builds what the song has on disk into the Live set: tracks, session clips, arrangement copies. Adds only; safe to repeat. */
+/** Reconciles the Live set with what the song has on disk: tracks, session clips, arrangement copies, and the removal of mate's own leftovers. Safe to repeat. */
 export function arrangeSong(id: string): Promise<ArrangeSongResponse> {
   return request(`/songs/${encodeURIComponent(id)}/arrange`, ArrangeSongResponseSchema, { method: "POST" });
 }
@@ -66,8 +66,8 @@ export async function setPlacement(id: string, body: SetPlacementRequest): Promi
   return song;
 }
 
-/** Drops a part from the song: its track, slots and placements. The last track cannot be removed. */
-export async function deleteTrack(id: string, partId: string): Promise<Song> {
-  const { song } = await request(`/songs/${encodeURIComponent(id)}/tracks/${encodeURIComponent(partId)}`, SongResponseSchema, { method: "DELETE" });
+/** Drops a part from the song: its track, slots and placements. The last part cannot be removed. */
+export async function removePart(id: string, partId: string): Promise<Song> {
+  const { song } = await request(`/songs/${encodeURIComponent(id)}/parts/${encodeURIComponent(partId)}`, SongResponseSchema, { method: "DELETE" });
   return song;
 }

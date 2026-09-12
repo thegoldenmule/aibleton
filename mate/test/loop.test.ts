@@ -339,6 +339,38 @@ describe("AgentLoop song actions", () => {
     expect(digest?.tracks.find((t) => t.partId === "bass-p")?.plays).toBe("0, 2-3");
   });
 
+  test("a part out and a part in, in one turn: the new part is searched, the rest of the song is left alone", async () => {
+    const h = await songHarness([
+      { message: "Here you go.", actions: [{ type: "composeSong", text: "funky" }] },
+      {
+        message: "Swapping the guitar for keys.",
+        actions: [
+          { type: "removePart", partId: "guitar-strat" },
+          { type: "addPart", role: "keys", name: "Rhodes", brief: "warm rhodes chords", occurrences: [1, 3] },
+        ],
+      },
+    ]);
+    h.loop.submit({ type: "userRequest", text: "funky" }, "api");
+    await h.loop.settle();
+    const before = h.store.getSong()!;
+    const picksBefore = new Map(before.plan.slots.map((s) => [s.id, s.pickedUuid]));
+
+    h.loop.submit({ type: "userRequest", text: "lose the guitar, give me keys in the b sections" }, "api");
+    await h.loop.settle();
+    expect(h.loop.phase()).toBe("idle");
+    const applied = h.events.ofType("action.applied").slice(1);
+    expect(applied.map((e) => e.ok)).toEqual([true, true]);
+    expect(applied[0]?.detail).toBe("dropped guitar-strat, 2 parts left");
+    expect(applied[1]?.detail).toMatch(/^added Rhodes \(keys\) as keys-rhodes: \d\/1 slots with sounds$/);
+
+    const after = h.store.getSong()!;
+    expect(after.plan.tracks.map((t) => t.partId)).toEqual(["drums-kit", "bass-p", "keys-rhodes"]);
+    expect(after.plan.placements.filter((p) => p.partId === "keys-rhodes").map((p) => p.occurrence)).toEqual([1, 3]);
+    // The other slots kept their picks: only the new part's slot was searched.
+    for (const slot of after.plan.slots.filter((s) => s.partId !== "keys-rhodes")) expect(slot.pickedUuid).toBe(picksBefore.get(slot.id)!);
+    expect(h.store.getActivity()).toBeNull();
+  });
+
   test("clearing the active song takes the plan away from the brain and puts compose back on the table", async () => {
     const h = await songHarness([
       { message: "Here you go.", actions: [{ type: "composeSong", text: "funky" }] },
@@ -394,14 +426,17 @@ describe("AgentLoop song actions", () => {
 });
 
 describe("AgentLoop track ownership", () => {
-  test("a new MIDI track is named with the [mate] suffix as soon as it exists", async () => {
-    const h = harness([{ message: "Made you a click track.", actions: [{ type: "createMidiTrack", name: "Click" }, { type: "createMidiTrack" }] }]);
-    h.loop.submit({ type: "userRequest", text: "click please" }, "api");
+  test("a fire_clip on the drummer's track never reaches the port; one on a [mate] track does", async () => {
+    // The fake's only track is "Drums", the drummer's. Add one of mate's beside it.
+    const h = harness([{ message: "Going.", actions: [{ type: "fireClip", track: 0, slot: 0 }, { type: "fireClip", track: 1, slot: 0 }] }]);
+    const drums = h.ableton.session.tracks[0]!;
+    h.ableton.session = { ...h.ableton.session, tracks: [drums, { ...drums, index: 1, name: "Bass [mate]" }] };
+    h.loop.submit({ type: "userRequest", text: "play it" }, "api");
     await h.loop.settle();
-    expect(h.ableton.callsOf("setTrackName").map((c) => c.args)).toEqual([
-      [1, "Click [mate]"],
-      [1, "MIDI [mate]"],
-    ]);
-    expect(h.events.ofType("action.applied").map((e) => e.detail)).toEqual(['track 1 "Click [mate]"', 'track 1 "MIDI [mate]"']);
+
+    expect(h.ableton.callsOf("fireClip").map((c) => c.args)).toEqual([[1, 0]]);
+    expect(h.events.ofType("message").at(-1)?.text).toContain("I left one thing alone (fireClip on track 0)");
+    // Nothing mate does writes music: no MIDI track, clip, notes or instrument ever reaches Live from the brain.
+    for (const m of ["createMidiTrack", "createClip", "addNotes", "loadDrumKit"]) expect(h.ableton.callsOf(m)).toEqual([]);
   });
 });

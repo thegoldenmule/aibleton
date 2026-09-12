@@ -265,6 +265,53 @@ describe("resolveSong", () => {
   });
 });
 
+describe("resolveSong with only", () => {
+  test("searches just those slots, hands the whole array back, and reports failures from the subset alone", async () => {
+    const song = await cMinorSong();
+    const first = (await resolveSong(song, { splice: new FixtureSpliceAdapter(), log: silentLogger, signal: new AbortController().signal })).song;
+    // Re-pick one slot by hand so a second full search would be visible as a change.
+    const bass = slotOf(first, "bass-p:a");
+    const handPicked = pickCandidate(first, "bass-p:a", bass.candidates.at(-1)!.uuid);
+
+    const dead = new FakeSplice();
+    dead.search = () => {
+      throw new Error("splice down");
+    };
+    const out = await resolveSong(handPicked, { splice: dead, log: silentLogger, signal: new AbortController().signal, only: ["guitar-strat:b"] });
+    // Only the guitar's b slot was asked for, so only it can fail; the bass pick is exactly as left.
+    expect(out.failedSlotIds).toEqual(["guitar-strat:b"]);
+    expect(out.song).toEqual(handPicked);
+    expect(dead.calls.every((c) => /guitar/.test(String(c.args[0])))).toBe(true);
+
+    const catalog = new FixtureSpliceAdapter();
+    let published = 0;
+    const live = await resolveSong(handPicked, {
+      splice: catalog,
+      log: silentLogger,
+      signal: new AbortController().signal,
+      only: ["guitar-strat:b"],
+      onSlot: async () => void published++,
+    });
+    // One slot searched, one publish, every query about the guitar.
+    expect(published).toBe(1);
+    expect(catalog.calls.length).toBeGreaterThan(0);
+    expect(catalog.calls.every((c) => /guitar/.test(String(c.args[0])))).toBe(true);
+    expect(live.failedSlotIds).toEqual([]);
+    expect(live.song.plan.slots.length).toBe(handPicked.plan.slots.length);
+    expect(slotOf(live.song, "bass-p:a").pickedUuid).toBe(bass.candidates.at(-1)!.uuid);
+    expect(live.song.plan.slots.filter((s) => s.id !== "guitar-strat:b")).toEqual(handPicked.plan.slots.filter((s) => s.id !== "guitar-strat:b"));
+  });
+
+  test("an unknown id in only searches nothing and fails nothing", async () => {
+    const song = await cMinorSong();
+    const splice = new FakeSplice();
+    const out = await resolveSong(song, { splice, log: silentLogger, signal: new AbortController().signal, only: ["nope:a"] });
+    expect(splice.calls).toEqual([]);
+    expect(out.failedSlotIds).toEqual([]);
+    expect(out.song).toEqual(song);
+  });
+});
+
 describe("pickCandidate", () => {
   test("sets the pick and rejects unknown slots and uuids", async () => {
     const song = (await resolveSong(await cMinorSong(), { splice: new FixtureSpliceAdapter(), log: silentLogger, signal: new AbortController().signal })).song;

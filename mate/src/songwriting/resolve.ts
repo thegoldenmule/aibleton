@@ -321,6 +321,12 @@ export interface ResolveDeps {
   concurrency?: number;
   /** Called with the song so far each time a slot's candidates are in; save and publish it here. */
   onSlot?: (song: Song) => Promise<void>;
+  /**
+   * Search only these slots. The rest come back exactly as they went in and are never reported
+   * failed: this is how a part just added gets its sounds without every other slot being re-ranked
+   * (and its pick possibly changed) behind the drummer's back. Absent means every slot.
+   */
+  only?: readonly string[];
 }
 
 export interface ResolveResult {
@@ -338,17 +344,20 @@ function choosePick(slot: SampleSlot, candidates: SpliceCandidate[]): string | n
 }
 
 /**
- * Search Splice for every slot and store ranked candidates on the song.
- * Free: nothing here spends a credit. `resolved` (what is on disk) is left
- * alone; a slot's pick survives when it is still among the new candidates.
+ * Search Splice for every slot (or just `deps.only`) and store ranked
+ * candidates on the song. Free: nothing here spends a credit. `resolved`
+ * (what is on disk) is left alone; a slot's pick survives when it is still
+ * among the new candidates.
  */
 export async function resolveSong(song: Song, deps: ResolveDeps): Promise<ResolveResult> {
-  const contexts = song.plan.slots.map((slot) => slotContext(song, slot));
+  // The whole slot array goes back out; only the targets are searched and written into it.
+  const slots: SampleSlot[] = [...song.plan.slots];
+  const targets = slots.map((slot, at) => ({ slot, at })).filter(({ slot }) => deps.only === undefined || deps.only.includes(slot.id));
+  const contexts = targets.map(({ slot }) => slotContext(song, slot));
   // Jobs are ordered slot by slot, so slots finish roughly in order and can be published as they do.
   const jobs = contexts.flatMap((ctx, slotIndex) => composeQueries(ctx).map((query) => ({ slotIndex, query })));
   const results: Sound[][][] = contexts.map(() => []);
   const remaining = contexts.map((ctx) => composeQueries(ctx).length);
-  const slots: SampleSlot[] = contexts.map((ctx) => ctx.slot);
   const failedSlotIds: string[] = [];
   const withSlots = () => SongSchema.parse({ ...song, plan: { ...song.plan, slots } });
 
@@ -360,7 +369,7 @@ export async function resolveSong(song: Song, deps: ResolveDeps): Promise<Resolv
       return;
     }
     const candidates = rankCandidates(ctx, hits);
-    slots[slotIndex] = { ...ctx.slot, candidates, pickedUuid: choosePick(ctx.slot, candidates) };
+    slots[targets[slotIndex]!.at] = { ...ctx.slot, candidates, pickedUuid: choosePick(ctx.slot, candidates) };
     if (deps.onSlot) await deps.onSlot(withSlots());
   };
 

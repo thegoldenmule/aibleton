@@ -309,19 +309,16 @@ function stepObserving(state: Extract<MachineState, { kind: "observing" }>, cmd:
 }
 
 /**
- * The track an action changes, if it names one. Track-less actions (tempo, transport, new tracks)
- * return undefined. Every variant is spelled out and the default is `never`: a new Action that
- * names a track must be classified here or `guardDecision` would wave it through onto the
- * drummer's own tracks.
+ * The track an action changes, if it names one. Track-less actions (tempo, transport) return
+ * undefined. Every variant is spelled out and the default is `never`: a new Action that names a
+ * track must be classified here or `guardDecision` would wave it through onto the drummer's own
+ * tracks. `fireClip` is the only Live action left that carries one — mate writes no MIDI, so there
+ * is no clip or note to place on a track, only clips already built for the song to launch.
  */
 export function actionTrack(action: Action): number | undefined {
   switch (action.type) {
-    case "createClip":
-    case "addNotes":
     case "fireClip":
-    case "loadDrumKit":
       return action.track;
-    case "createMidiTrack":
     case "setTempo":
     case "startPlayback":
     case "stopPlayback":
@@ -332,7 +329,8 @@ export function actionTrack(action: Action): number | undefined {
     case "resolveSong":
     case "pickSlot":
     case "setPlacement":
-    case "removeTrack":
+    case "addPart":
+    case "removePart":
     case "arrangeSong":
       // Song actions name no Live track on purpose: they change mate's plan, and the one that does
       // reach Live (arrange) only ever touches tracks mate made itself, by construction in
@@ -364,7 +362,8 @@ const SONG_EDIT_ACTIONS: ReadonlySet<ActionType> = new Set<ActionType>([
   "resolveSong",
   "pickSlot",
   "setPlacement",
-  "removeTrack",
+  "addPart",
+  "removePart",
   "arrangeSong",
 ]);
 

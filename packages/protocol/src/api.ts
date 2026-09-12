@@ -149,6 +149,28 @@ export type PickSlotRequest = z.infer<typeof PickSlotRequestSchema>;
 export const SetPlacementRequestSchema = z.object({ partId: z.string().min(1), occurrence: z.number().int().min(0), plays: z.boolean() });
 export type SetPlacementRequest = z.infer<typeof SetPlacementRequestSchema>;
 
+/**
+ * Body of `POST /songs/:id/parts`: a new part for the active song. Only `role`
+ * is needed; `name` defaults to it and `brief` to the two. `occurrences` are
+ * timeline indexes: omitted, the lineup rule decides where the part plays; an
+ * empty list is a part that plays nowhere yet (no slots, nothing searched).
+ */
+export const AddPartRequestSchema = z.object({
+  role: z.string().trim().min(1),
+  name: z.string().trim().min(1).optional(),
+  brief: z.string().trim().min(1).optional(),
+  occurrences: z.array(z.number().int().min(0)).optional(),
+});
+export type AddPartRequest = z.infer<typeof AddPartRequestSchema>;
+
+/**
+ * Response of `POST /songs/:id/parts`: the song with the part in it and its
+ * slots searched, the id the part was given, and which of *its* slots found
+ * nothing — the rest of the song was not searched.
+ */
+export const AddPartResponseSchema = z.object({ song: SongSchema, partId: z.string().min(1), failedSlotIds: z.array(z.string()) });
+export type AddPartResponse = z.infer<typeof AddPartResponseSchema>;
+
 /** Response of `POST /songs/:id/resolve`. `failedSlotIds`: slots whose every search failed; their old candidates are kept. */
 export const ResolveSongResponseSchema = z.object({ song: SongSchema, failedSlotIds: z.array(z.string()) });
 export type ResolveSongResponse = z.infer<typeof ResolveSongResponseSchema>;

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { LastTrackError, OccurrenceNotFoundError, TrackNotFoundError, removeTrack, setPlacement } from "../src/songwriting/edit.ts";
+import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError, addPart, removePart, setPlacement } from "../src/songwriting/edit.ts";
 import { fixtureSong } from "./helpers/song.ts";
 
-describe("removeTrack", () => {
+describe("removePart", () => {
   test("drops the part's track, slots, placements and band entry, and re-indexes", async () => {
     const song = await fixtureSong();
     expect(song.plan.tracks.map((t) => t.partId)).toEqual(["drums-kit", "bass-p", "guitar-strat"]);
-    const out = removeTrack(song, "drums-kit");
+    const out = removePart(song, "drums-kit");
     expect(out.plan.tracks.map((t) => [t.partId, t.index])).toEqual([
       ["bass-p", 0],
       ["guitar-strat", 1],
@@ -20,12 +20,85 @@ describe("removeTrack", () => {
     expect(out.plan.timeline).toEqual(song.plan.timeline);
   });
 
-  test("refuses unknown parts and the last track", async () => {
+  test("refuses unknown parts and the last part", async () => {
     const song = await fixtureSong();
-    expect(() => removeTrack(song, "nope")).toThrow(TrackNotFoundError);
-    const one = removeTrack(removeTrack(song, "drums-kit"), "bass-p");
+    expect(() => removePart(song, "nope")).toThrow(PartNotFoundError);
+    const one = removePart(removePart(song, "drums-kit"), "bass-p");
     expect(one.plan.tracks).toHaveLength(1);
-    expect(() => removeTrack(one, "guitar-strat")).toThrow(LastTrackError);
+    expect(() => removePart(one, "guitar-strat")).toThrow(LastPartError);
+  });
+});
+
+describe("addPart", () => {
+  test("by the lineup rule: a new part goes on the band and the end of the plan, playing where the rule puts a fourth player", async () => {
+    const song = await fixtureSong(); // a8 b8 a8 b8, three parts, dense
+    const { song: out, part, slotIds } = addPart(song, { role: "keys", name: "Rhodes", brief: "warm rhodes chords" });
+
+    expect(part).toEqual({ id: "keys-rhodes", role: "keys", name: "Rhodes", brief: "warm rhodes chords" });
+    expect(out.band.parts.at(-1)).toEqual(part);
+    expect(out.plan.tracks.at(-1)).toEqual({ index: 3, partId: "keys-rhodes", name: "Rhodes", role: "keys", kind: "audio", liveName: null });
+    // The rule alone: no intensities saved, so a=0.6 and b=0.9 by position; four parts, keys ranked
+    // with the guitar and behind it in band order, so it only makes the cut in the last b.
+    expect(out.plan.placements.filter((p) => p.partId === "keys-rhodes").map((p) => p.occurrence)).toEqual([3]);
+    expect(slotIds).toEqual(["keys-rhodes:b"]);
+    const slot = out.plan.slots.find((s) => s.id === "keys-rhodes:b")!;
+    expect(slot).toMatchObject({ partId: "keys-rhodes", label: "b", candidates: [], pickedUuid: null, resolved: null });
+    expect(slot.query).toContain("warm rhodes chords");
+    // Everything already there is untouched.
+    expect(out.plan.slots.slice(0, song.plan.slots.length)).toEqual(song.plan.slots);
+    expect(out.plan.placements.slice(0, song.plan.placements.length)).toEqual(song.plan.placements);
+    expect(out.plan.tracks.slice(0, 3)).toEqual(song.plan.tracks);
+    expect(out.brief).toEqual(song.brief);
+  });
+
+  test("explicit occurrences: one slot per section played, a placement per occurrence, in timeline order", async () => {
+    const song = await fixtureSong();
+    const { song: out, slotIds } = addPart(song, { role: "percussion", name: "shaker", occurrences: [3, 0, 1, 3] });
+    expect(out.plan.placements.filter((p) => p.partId === "percussion-shaker").map((p) => p.occurrence)).toEqual([0, 1, 3]);
+    expect(slotIds).toEqual(["percussion-shaker:a", "percussion-shaker:b"]);
+    expect(out.plan.placements.filter((p) => p.partId === "percussion-shaker").map((p) => p.slotId)).toEqual([
+      "percussion-shaker:a",
+      "percussion-shaker:b",
+      "percussion-shaker:b",
+    ]);
+  });
+
+  test("an empty occurrences list is a part on the stage plot with no slots, ready for set_placement", async () => {
+    const song = await fixtureSong();
+    const { song: out, slotIds } = addPart(song, { role: "fx", occurrences: [] });
+    expect(slotIds).toEqual([]);
+    expect(out.plan.tracks.at(-1)).toMatchObject({ partId: "fx", name: "fx", role: "fx" });
+    expect(out.band.parts.at(-1)).toEqual({ id: "fx", role: "fx", name: "fx", brief: "fx" });
+    expect(out.plan.slots).toEqual(song.plan.slots);
+    expect(out.plan.placements).toEqual(song.plan.placements);
+    const brought = setPlacement(out, "fx", 2, true);
+    expect(brought.plan.slots.at(-1)?.id).toBe("fx:a");
+  });
+
+  test("defaults: the name is the role, the brief is made from the two", async () => {
+    const song = await fixtureSong();
+    expect(addPart(song, { role: " bass " }).part).toEqual({ id: "bass", role: "bass", name: "bass", brief: "bass" });
+    expect(addPart(song, { role: "keys", name: "Wurli" }).part).toEqual({ id: "keys-wurli", role: "keys", name: "Wurli", brief: "Wurli (keys)" });
+  });
+
+  test("refuses an unknown occurrence and a blank role", async () => {
+    const song = await fixtureSong();
+    expect(() => addPart(song, { role: "keys", occurrences: [0, 9] })).toThrow(OccurrenceNotFoundError);
+    expect(() => addPart(song, { role: "  " })).toThrow(InvalidPartError);
+  });
+
+  test("a taken name gets -2; a part removed and added back gets its old slug and no Live track", async () => {
+    const song = await fixtureSong();
+    const twice = addPart(addPart(song, { role: "keys", name: "Rhodes" }).song, { role: "keys", name: "Rhodes" });
+    expect(twice.part.id).toBe("keys-rhodes-2");
+    expect(twice.song.plan.tracks.map((t) => t.partId)).toEqual(["drums-kit", "bass-p", "guitar-strat", "keys-rhodes", "keys-rhodes-2"]);
+
+    const arranged = { ...song, plan: { ...song.plan, tracks: song.plan.tracks.map((t) => ({ ...t, liveName: `${t.name} [mate]` })) } };
+    const back = addPart(removePart(arranged, "guitar-strat"), { role: "guitar", name: "strat" });
+    expect(back.part.id).toBe("guitar-strat");
+    // The brief still knows this player, so it plays where the brief's arrangement had it; the track is new to Live.
+    expect(back.song.plan.placements.filter((p) => p.partId === "guitar-strat").map((p) => p.occurrence)).toEqual([0, 1, 2, 3]);
+    expect(back.song.plan.tracks.at(-1)).toMatchObject({ partId: "guitar-strat", index: 2, liveName: null });
   });
 });
 
@@ -61,7 +134,7 @@ describe("setPlacement", () => {
   test("is a no-op when the cell is already as asked, and refuses unknown parts and occurrences", async () => {
     const song = await fixtureSong();
     expect(setPlacement(song, "bass-p", 1, true)).toBe(song);
-    expect(() => setPlacement(song, "nope", 0, true)).toThrow(TrackNotFoundError);
+    expect(() => setPlacement(song, "nope", 0, true)).toThrow(PartNotFoundError);
     expect(() => setPlacement(song, "bass-p", 9, true)).toThrow(OccurrenceNotFoundError);
   });
 });

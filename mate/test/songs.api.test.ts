@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ActiveSongResponseSchema,
+  AddPartResponseSchema,
   ArrangeSongResponseSchema,
   DownloadSongResponseSchema,
   ResolveSongResponseSchema,
@@ -614,21 +615,55 @@ describe("activity", () => {
   });
 });
 
-describe("DELETE /songs/:id/tracks/:partId", () => {
+describe("DELETE /songs/:id/parts/:partId", () => {
   test("removes the part everywhere, saves, and publishes the active song", async () => {
     const h = await build();
     const song = SongResponseSchema.parse(await (await post(h.app, "/songs/compose", { text: "funk" })).json()).song;
-    const res = await h.app.request(`/songs/${song.id}/tracks/drums-kit`, { method: "DELETE" });
+    const res = await h.app.request(`/songs/${song.id}/parts/drums-kit`, { method: "DELETE" });
     expect(res.status).toBe(200);
     const out = SongResponseSchema.parse(await res.json()).song;
     expect(out.plan.tracks.map((t) => t.partId)).toEqual(["bass-p", "guitar-strat"]);
     expect(out.plan.slots.some((s) => s.partId === "drums-kit")).toBe(false);
     expect(await h.songs.get(song.id)).toEqual(out);
     expect(h.store.getSong()).toEqual(out);
-    expect((await h.app.request(`/songs/${song.id}/tracks/nope`, { method: "DELETE" })).status).toBe(404);
-    expect((await h.app.request(`/songs/nope/tracks/bass-p`, { method: "DELETE" })).status).toBe(404);
-    await h.app.request(`/songs/${song.id}/tracks/bass-p`, { method: "DELETE" });
-    expect((await h.app.request(`/songs/${song.id}/tracks/guitar-strat`, { method: "DELETE" })).status).toBe(409);
+    expect((await h.app.request(`/songs/${song.id}/parts/nope`, { method: "DELETE" })).status).toBe(404);
+    expect((await h.app.request(`/songs/nope/parts/bass-p`, { method: "DELETE" })).status).toBe(404);
+    await h.app.request(`/songs/${song.id}/parts/bass-p`, { method: "DELETE" });
+    expect((await h.app.request(`/songs/${song.id}/parts/guitar-strat`, { method: "DELETE" })).status).toBe(409);
+    // The old path is gone, not aliased.
+    expect((await h.app.request(`/songs/${song.id}/tracks/bass-p`, { method: "DELETE" })).status).toBe(404);
+  });
+});
+
+describe("POST /songs/:id/parts", () => {
+  test("adds the part, searches its slots, saves and publishes; bad bodies and occurrences are 400 and 404", async () => {
+    const h = await build();
+    const song = SongResponseSchema.parse(await (await post(h.app, "/songs/compose", { text: "funk" })).json()).song;
+    const picks = new Map(song.plan.slots.map((s) => [s.id, s.pickedUuid]));
+
+    const res = await post(h.app, `/songs/${song.id}/parts`, { role: "keys", name: "Rhodes", brief: "warm chords", occurrences: [1, 3] });
+    expect(res.status).toBe(200);
+    const out = AddPartResponseSchema.parse(await res.json());
+    expect(out.partId).toBe("keys-rhodes");
+    expect(out.failedSlotIds).toEqual([]);
+    expect(out.song.plan.tracks.map((t) => t.partId)).toEqual(["drums-kit", "bass-p", "guitar-strat", "keys-rhodes"]);
+    expect(out.song.plan.placements.filter((p) => p.partId === "keys-rhodes").map((p) => p.occurrence)).toEqual([1, 3]);
+    expect(out.song.plan.slots.find((s) => s.id === "keys-rhodes:b")!.candidates.length).toBeGreaterThan(0);
+    for (const s of out.song.plan.slots.filter((s) => s.partId !== "keys-rhodes")) expect(s.pickedUuid).toBe(picks.get(s.id)!);
+    expect(await h.songs.get(song.id)).toEqual(out.song);
+    expect(h.store.getSong()).toEqual(out.song);
+
+    // Only a role is needed; the rest defaults, and the rule decides where it plays.
+    const bare = AddPartResponseSchema.parse(await (await post(h.app, `/songs/${song.id}/parts`, { role: "percussion" })).json());
+    expect(bare.partId).toBe("percussion");
+    expect(bare.song.plan.placements.some((p) => p.partId === "percussion")).toBe(true);
+
+    expect((await post(h.app, `/songs/${song.id}/parts`, {})).status).toBe(400);
+    expect((await post(h.app, `/songs/${song.id}/parts`, { role: "  " })).status).toBe(400);
+    expect((await post(h.app, `/songs/${song.id}/parts`, { role: "keys", occurrences: [-1] })).status).toBe(400);
+    expect((await post(h.app, `/songs/${song.id}/parts`, { role: "keys", occurrences: [0, 99] })).status).toBe(404);
+    expect((await post(h.app, `/songs/nope/parts`, { role: "keys" })).status).toBe(404);
+    expect((await post(h.app, `/songs/${song.id}/parts`, "not json")).status).toBe(400);
   });
 });
 

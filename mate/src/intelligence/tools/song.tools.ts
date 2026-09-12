@@ -12,7 +12,9 @@ const bool = { type: "boolean" as const };
  * buttons call — so a request typed in chat and a click do exactly the same thing.
  *
  * `download_asset` is deliberately absent from all three lists: it spends a Splice credit, so it
- * stays behind the app's confirm button and can never be a brain action.
+ * stays behind the app's confirm button and can never be a brain action. `add_part` and
+ * `remove_part` are the song's own vocabulary — parts on a stage plot — and not the Live-side
+ * deletes, which name tracks and clips.
  */
 export const SONG_READ_TOOLS: Tool[] = [
   {
@@ -80,9 +82,24 @@ export const SONG_ACTION_TOOLS: Tool[] = [
     strict: true,
   },
   {
-    name: "remove_track",
+    name: "add_part",
     description:
-      "Drop a part from the song for good: its track, its slots and every placement. The last remaining part cannot go — rest it with set_placement instead. Live has no delete, so anything already built stays in the set for the drummer to cut.",
+      "Bring a new player into the song: a part on the band, a track at the end of the plan, a slot for every section it plays in, and a free Splice search for those slots (only those — the rest of the song keeps its picks). Mate's parts are always Splice loops: this is how a bass, a click, keys or percussion to play along with gets added, never a track made by hand. role is usually one of drums, percussion, bass, guitar, keys, synth, horns, strings, vocals, fx; name is the stage name (\"Rhodes\", \"shaker\") and brief is what to search for. occurrences are timeline indexes from the sections' occurrences: leave it out to let the lineup rule decide where the part plays, give [] for a part that plays nowhere yet (no slots, nothing searched) and bring it in with set_placement. The new part's id comes back in the result; use it from then on.",
+    input_schema: {
+      type: "object",
+      properties: {
+        role: { ...str, description: "What the part plays, e.g. \"bass\"" },
+        name: { ...str, description: "Optional stage name; the role otherwise" },
+        brief: { ...str, description: "Optional: what Splice should be searched for, in a few words" },
+        occurrences: { type: "array", items: int, description: "Optional timeline indexes the part plays in; omit for the lineup rule, [] for none yet" },
+      },
+      required: ["role"],
+    },
+  },
+  {
+    name: "remove_part",
+    description:
+      "Drop a part from the song for good: its track, its slots and every placement. The last remaining part cannot go — rest it with set_placement instead. add_part brings a player back as a fresh part (same id when the name is free again, unsearched slots). Live has no delete, so anything already built stays in the set for the drummer to cut.",
     input_schema: { type: "object", properties: { part_id: str }, required: ["part_id"], additionalProperties: false },
     strict: true,
   },
@@ -111,8 +128,24 @@ export function songToolToAction(name: string, input: Record<string, unknown>): 
       return { type: "pickSlot", slotId: String(input.slot_id), soundUuid: String(input.sound_uuid) };
     case "set_placement":
       return { type: "setPlacement", partId: String(input.part_id), occurrence: Number(input.occurrence), plays: input.plays === true };
-    case "remove_track":
-      return { type: "removeTrack", partId: String(input.part_id) };
+    case "add_part": {
+      const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+      const name = text(input.name);
+      const brief = text(input.brief);
+      // Coerced to whole numbers, never guessed: null or a non-array is "you decide", as is omitting it.
+      const occurrences = Array.isArray(input.occurrences)
+        ? input.occurrences.map((x) => Math.trunc(Number(x))).filter((x) => Number.isFinite(x) && x >= 0)
+        : undefined;
+      return {
+        type: "addPart",
+        role: String(input.role ?? "").trim(),
+        ...(name !== undefined ? { name } : {}),
+        ...(brief !== undefined ? { brief } : {}),
+        ...(occurrences !== undefined ? { occurrences } : {}),
+      };
+    }
+    case "remove_part":
+      return { type: "removePart", partId: String(input.part_id) };
     case "arrange_song":
       return { type: "arrangeSong" };
     default:

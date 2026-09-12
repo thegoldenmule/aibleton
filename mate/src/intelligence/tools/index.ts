@@ -32,7 +32,7 @@ export interface ToolContext {
    * must never compose, re-cast or rebuild the song behind their back.
    */
   songTools: boolean;
-  /** A song is active: the six editing tools, no compose. With none it is the other way round. */
+  /** A song is active: the seven editing tools, no compose. With none it is the other way round. */
   hasSong: boolean;
   /**
    * Whether the saved libraries are on the table — the five reads and the two generates alike.

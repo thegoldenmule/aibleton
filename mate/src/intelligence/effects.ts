@@ -1,4 +1,4 @@
-import { formTotalBars, mateTrackName, parseForm } from "@aibleton/protocol";
+import { formTotalBars, parseForm } from "@aibleton/protocol";
 import type { Activity, Band, Template } from "@aibleton/protocol";
 import type { Clock } from "../core/clock.ts";
 import { envelope, type CommandBody } from "../core/commands.ts";
@@ -196,19 +196,7 @@ export class EffectRunner {
     const { ableton, splice } = this.deps;
     const ctx = userPrompt ? { userPrompt } : undefined;
     switch (action.type) {
-      case "createMidiTrack": {
-        // Named with the [mate] suffix straight away: that mark is what lets later actions touch it.
-        const index = await ableton.createMidiTrack(undefined, ctx);
-        const name = mateTrackName(action.name?.trim() || "MIDI");
-        await ableton.setTrackName(index, name, ctx);
-        return `track ${index} ${JSON.stringify(name)}`;
-      }
-      case "createClip":
-        await ableton.createClip(action.track, action.slot, action.lengthBeats, ctx);
-        return;
-      case "addNotes":
-        await ableton.addNotes(action.track, action.slot, action.notes, ctx);
-        return `${action.notes.length} notes`;
+      // Live. Transport, tempo and firing clips on tracks mate built: nothing here writes music.
       case "setTempo":
         await ableton.setTempo(action.bpm, ctx);
         return `${action.bpm} bpm`;
@@ -221,9 +209,6 @@ export class EffectRunner {
       case "stopPlayback":
         await ableton.stopPlayback(ctx);
         return;
-      case "loadDrumKit":
-        await ableton.loadDrumKit(action.track, action.rackUri, action.kitPath, ctx);
-        return action.kitPath;
       case "splicePromptToStack": {
         const stack = await splice.promptToStack(action.prompt, action.bpm);
         return `stack ${stack.name} (${stack.layers.length} layers)`;
@@ -258,9 +243,27 @@ export class EffectRunner {
         await songs.setPlacement(songs.requireActive(), action.partId, action.occurrence, action.plays, requestId);
         return `${action.partId} ${action.plays ? "plays" : "rests"} in occurrence ${action.occurrence}`;
       }
-      case "removeTrack": {
+      case "addPart": {
         const songs = this.songs();
-        const song = await songs.removeTrack(songs.requireActive(), action.partId, requestId);
+        const out = await songs.addPart(
+          songs.requireActive(),
+          {
+            role: action.role,
+            ...(action.name !== undefined ? { name: action.name } : {}),
+            ...(action.brief !== undefined ? { brief: action.brief } : {}),
+            ...(action.occurrences !== undefined ? { occurrences: action.occurrences } : {}),
+          },
+          signal,
+          requestId,
+        );
+        // Named back by id: the brain has never seen this part, and the id is what every other tool takes.
+        const slots = out.song.plan.slots.filter((s) => s.partId === out.part.id);
+        const found = slots.filter((s) => s.candidates.length > 0).length;
+        return `added ${out.part.name} (${out.part.role}) as ${out.part.id}: ${found}/${slots.length} slots with sounds`;
+      }
+      case "removePart": {
+        const songs = this.songs();
+        const song = await songs.removePart(songs.requireActive(), action.partId, requestId);
         return `dropped ${action.partId}, ${song.plan.tracks.length} parts left`;
       }
       case "arrangeSong": {

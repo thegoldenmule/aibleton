@@ -1,17 +1,20 @@
-import type { DawState, MidiNote, RequestContext } from "@aibleton/protocol";
+import type { DawState, RequestContext } from "@aibleton/protocol";
 import type { Command, CommandBody, CommandType } from "../../core/commands.ts";
 import type { SongDigest } from "../../songwriting/digest.ts";
 
-/** Something the brain wants done. The machine (never the brain) applies these to the ports. */
+/**
+ * Something the brain wants done. The machine (never the brain) applies these to the ports.
+ *
+ * Nothing here writes music. Mate never makes a MIDI track, a clip, a note or loads an instrument:
+ * every sound it brings in is a Splice loop placed by the song plan, so the Live actions are the
+ * transport, the tempo and firing clips on tracks mate built — and a part the drummer wants to play
+ * along with is `addPart`, never a track made by hand.
+ */
 export type Action =
-  | { type: "createMidiTrack"; name?: string }
-  | { type: "createClip"; track: number; slot: number; lengthBeats: number }
-  | { type: "addNotes"; track: number; slot: number; notes: MidiNote[] }
   | { type: "setTempo"; bpm: number }
   | { type: "fireClip"; track: number; slot: number }
   | { type: "startPlayback" }
   | { type: "stopPlayback" }
-  | { type: "loadDrumKit"; track: number; rackUri: string; kitPath: string }
   | { type: "splicePromptToStack"; prompt: string; bpm: number }
   /**
    * The song plan, applied through `SongService`. None of these carries a song id: the loop always
@@ -23,7 +26,12 @@ export type Action =
   | { type: "resolveSong" }
   | { type: "pickSlot"; slotId: string; soundUuid: string }
   | { type: "setPlacement"; partId: string; occurrence: number; plays: boolean }
-  | { type: "removeTrack"; partId: string }
+  /**
+   * A part in and a part out. `occurrences` absent means the lineup rule decides where it plays;
+   * present, exactly those (an empty list is a part on the stage plot that plays nowhere yet).
+   */
+  | { type: "addPart"; role: string; name?: string; brief?: string; occurrences?: number[] }
+  | { type: "removePart"; partId: string }
   | { type: "arrangeSong" }
   /**
    * The libraries a future song is written from. Neither carries an id: the record is minted when
