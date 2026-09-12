@@ -353,11 +353,8 @@ describe("deferred requests", () => {
 describe("actionTrack", () => {
   test("classifies every action variant: track-carrying ones by track, the rest undefined", () => {
     const cases: [Action, number | undefined][] = [
-      [{ type: "createClip", track: 2, slot: 0, lengthBeats: 4 }, 2],
-      [{ type: "addNotes", track: 3, slot: 0, notes: [] }, 3],
+      // The one Live action left that names a track: mate writes no MIDI, so there is nothing else to put on one.
       [{ type: "fireClip", track: 4, slot: 0 }, 4],
-      [{ type: "loadDrumKit", track: 5, rackUri: "u", kitPath: "p" }, 5],
-      [{ type: "createMidiTrack" }, undefined],
       [{ type: "setTempo", bpm: 100 }, undefined],
       [{ type: "startPlayback" }, undefined],
       [{ type: "stopPlayback" }, undefined],
@@ -368,7 +365,8 @@ describe("actionTrack", () => {
       [{ type: "resolveSong" }, undefined],
       [{ type: "pickSlot", slotId: "bass-p:a", soundUuid: "u" }, undefined],
       [{ type: "setPlacement", partId: "bass-p", occurrence: 1, plays: false }, undefined],
-      [{ type: "removeTrack", partId: "bass-p" }, undefined],
+      [{ type: "addPart", role: "keys", name: "Rhodes", occurrences: [1, 3] }, undefined],
+      [{ type: "removePart", partId: "bass-p" }, undefined],
       [{ type: "arrangeSong" }, undefined],
       // The library generates never go near the set at all, so there is no track to judge.
       [{ type: "generateBand", genre: "funk" }, undefined],
@@ -496,6 +494,23 @@ describe("songChanged", () => {
     const call = deciding.effects.find((e) => e.type === "callBrain");
     expect(call?.type === "callBrain" && call.input.context).toBeUndefined();
   });
+
+  test("the clips clicked before typing reach the brain with that request only", () => {
+    const selection = [
+      { partId: "bass-p", occurrence: 1, slotId: "bass-p:b" },
+      { partId: "drums-kit", occurrence: 1, slotId: "drums-kit:b" },
+    ];
+    const first = toDeciding(cmd({ type: "userRequest", text: "swap these", context: { page: "song", selection } }));
+    const call = first.effects.find((e) => e.type === "callBrain");
+    expect(call?.type === "callBrain" && call.input.context?.selection).toEqual(selection);
+
+    // The selection is the app's, sent per message: the next request carries none unless it says so again.
+    const done = step(first.state, cmd({ type: "brainDecided", requestId: `r${seq}`, decision: { message: "ok", actions: [] } }, "loop"), opts);
+    const observing = step(done.state, cmd({ type: "userRequest", text: "and louder", context: { page: "song" } }), opts);
+    const deciding = step(observing.state, cmd({ type: "snapshotReady", snapshot: makeSession() }, "loop"), opts);
+    const next = deciding.effects.find((e) => e.type === "callBrain");
+    expect(next?.type === "callBrain" && next.input.context?.selection).toBeUndefined();
+  });
 });
 
 describe("ownership guard", () => {
@@ -568,29 +583,46 @@ describe("ownership guard", () => {
       message: "Done.",
       actions: [
         { type: "setTempo" as const, bpm: 100 },
-        { type: "createClip" as const, track: 0, slot: 0, lengthBeats: 4 },
-        { type: "addNotes" as const, track: 1, slot: 0, notes: [] },
         { type: "fireClip" as const, track: 0, slot: 0 },
-        { type: "createMidiTrack" as const },
+        { type: "fireClip" as const, track: 1, slot: 0 },
+        { type: "startPlayback" as const },
       ],
     };
     const guarded = guardDecision(decision, owned());
-    expect(guarded.actions.map((a) => a.type)).toEqual(["setTempo", "addNotes", "createMidiTrack"]);
-    expect(guarded.message).toBe('Done. I left 2 things alone (createClip on track 0, fireClip on track 0): I only change the tracks I made, the ones ending in "[mate]".');
-    expect(guardDecision(decision, undefined).actions.map((a) => a.type)).toEqual(["setTempo", "createMidiTrack"]);
-    const clean = { message: "ok", actions: [{ type: "addNotes" as const, track: 1, slot: 0, notes: [] }] };
+    expect(guarded.actions).toEqual([{ type: "setTempo", bpm: 100 }, { type: "fireClip", track: 1, slot: 0 }, { type: "startPlayback" }]);
+    expect(guarded.message).toBe('Done. I left one thing alone (fireClip on track 0): I only change the tracks I made, the ones ending in "[mate]".');
+    // With no snapshot nothing is known to be owned, so every track-carrying action goes.
+    expect(guardDecision(decision, undefined).actions.map((a) => a.type)).toEqual(["setTempo", "startPlayback"]);
+    const clean = { message: "ok", actions: [{ type: "fireClip" as const, track: 1, slot: 0 }] };
     expect(guardDecision(clean, owned())).toBe(clean);
+  });
+
+  test("add_part is a song edit: dropped with no song on the go, and legal after a compose in the same set", () => {
+    const add = { type: "addPart" as const, role: "keys", name: "Rhodes" };
+    const alone = guardDecision({ message: "Keys coming.", actions: [add] }, owned());
+    expect(alone.actions).toEqual([]);
+    expect(alone.message).toContain("no song on the go");
+    expect(alone.message).toContain("addPart");
+
+    const withSong = guardDecision({ message: "", actions: [add, { type: "removePart", partId: "guitar-strat" }] }, owned(), digest());
+    expect(withSong.actions.map((a) => a.type)).toEqual(["addPart", "removePart"]);
+    expect(withSong.message).toBe("");
+
+    // "Write me one and give it keys" is one turn: the compose earlier in the set leaves a song to add to.
+    const composed = guardDecision({ message: "Writing it.", actions: [{ type: "composeSong", text: "funky" }, add] }, owned());
+    expect(composed.actions.map((a) => a.type)).toEqual(["composeSong", "addPart"]);
+    expect(composed.message).toBe("Writing it.");
   });
 
   test("brainDecided runs through the guard: a decision left with no actions goes idle with the note", () => {
     const s1 = step(initialState(), cmd({ type: "userRequest", text: "go" }), opts);
     const s2 = step(s1.state, cmd({ type: "snapshotReady", snapshot: owned() }, "loop"), opts);
     if (s2.state.kind !== "deciding") throw new Error("expected deciding");
-    const r = step(s2.state, cmd({ type: "brainDecided", requestId: s2.state.requestId, decision: { message: "Adding a groove.", actions: [{ type: "createClip", track: 0, slot: 0, lengthBeats: 4 }] } }, "loop"), opts);
+    const r = step(s2.state, cmd({ type: "brainDecided", requestId: s2.state.requestId, decision: { message: "Launching your groove.", actions: [{ type: "fireClip", track: 0, slot: 0 }] } }, "loop"), opts);
     expect(r.state.kind).toBe("idle");
     expect(types(r.effects)).toEqual(["emitEvent"]);
     const ev = r.effects[0];
-    expect(ev?.type === "emitEvent" && ev.event.type === "message" ? ev.event.text : "").toMatch(/^Adding a groove\. I left one thing alone \(createClip on track 0\)/);
+    expect(ev?.type === "emitEvent" && ev.event.type === "message" ? ev.event.text : "").toMatch(/^Launching your groove\. I left one thing alone \(fireClip on track 0\)/);
     expect(r.state.ctx.history.at(-1)?.decision?.actions).toEqual([]);
   });
 });

@@ -32,7 +32,7 @@ import {
   type TemplateEvent,
 } from "@aibleton/protocol";
 import { getState, mateUrl, postCommand } from "./mate";
-import { arrangeSong, clearActiveSong, deleteTrack, downloadSong, pickSlot, resolveSong, setPlacement } from "./songs";
+import { arrangeSong, clearActiveSong, downloadSong, pickSlot, removePart as removePartRequest, resolveSong, setPlacement } from "./songs";
 
 export type Connection = "connecting" | "open" | "error";
 
@@ -102,10 +102,10 @@ export interface MateView {
   /** Downloads every pending pick. The caller confirms the credit spend first. */
   downloadSounds: (songId: string) => Promise<void>;
   /** Drops a part and everything it plays from the song. */
-  removeTrack: (songId: string, partId: string) => Promise<void>;
+  removePart: (songId: string, partId: string) => Promise<void>;
   /** Brings a part in for one occurrence, or rests it. */
   setPlaying: (songId: string, partId: string, occurrence: number, plays: boolean) => Promise<void>;
-  /** Builds what the song has on disk into Live. Adds only; safe to repeat. */
+  /** Reconciles Live with what the song has on disk: adds what is missing, removes mate's own leftovers. Safe to repeat. */
   buildInLive: (songId: string) => Promise<void>;
 }
 
@@ -333,10 +333,10 @@ export function useMateState(): MateView {
     }
   }, []);
 
-  const removeTrack = useCallback(
+  const removePart = useCallback(
     async (songId: string, partId: string) => {
       try {
-        replaceSong(await deleteTrack(songId, partId));
+        replaceSong(await removePartRequest(songId, partId));
         setLastError(null);
       } catch (err) {
         setLastError(err instanceof Error ? err.message : String(err));
@@ -395,7 +395,7 @@ export function useMateState(): MateView {
     resolveSounds,
     pickSound,
     downloadSounds,
-    removeTrack,
+    removePart,
     setPlaying,
     buildInLive,
   };

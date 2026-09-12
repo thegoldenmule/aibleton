@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { slotDownloaded, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
+import { clipRefKey, slotDownloaded, type ClipRef, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
 import { letterClass } from "./FormStrip";
 import { roleClass } from "./BandRoster";
 import { shortName } from "../lib/format";
@@ -10,23 +10,21 @@ const PX_PER_BAR = 14;
 const HEADER_PX = 200;
 
 /**
- * The song as it will be arranged: one column per form occurrence (the same
- * blocks as the roadmap above), one row per track, and in each cell the
- * sample slot for that part x section looped as many times as it takes to
- * fill the occurrence — a 4-bar guitar loop shows twice under an 8-bar `a`,
- * an 8-bar bass loop once. A clip shows the sound picked for its slot;
- * clicking it selects the slot (every clip of that slot lights up) so the
- * candidates can be shown below, and "preview" opens the pick on splice.com.
- * A part need not play everywhere: an empty cell is a rest, with a button to
- * bring the part in, and a clip has one to rest it.
- * Scrolls horizontally on its own; vertical scroll belongs to the session
- * column so there is one scrollbar for the page.
+ * The song as it will be arranged: one column per form occurrence, one row per
+ * track, and in each cell the part x section slot looped to fill the occurrence.
+ * Clicking a clip selects it for the bandmate ("this"); shift- or meta-click
+ * adds more ("these"); the grid itself or Escape clears. Clips of the same slot
+ * light up fainter because a pick is per part x section, so a change to one is
+ * a change to all of them. An empty cell is a rest, with a button to bring the
+ * part in, and a clip has one to rest it. Scrolls horizontally on its own;
+ * vertical scroll belongs to the session column, one scrollbar for the page.
  */
 export function SongArrangement({
   song,
   daw,
-  selectedSlotId,
+  selection,
   onSelect,
+  onClearSelection,
   busy,
   resolving,
   onRemoveTrack,
@@ -35,8 +33,11 @@ export function SongArrangement({
   song: Song;
   /** What of the song is in the Live set, from the session snapshot. */
   daw: DawStatus;
-  selectedSlotId: string | null;
-  onSelect: (slotId: string | null) => void;
+  /** The clips the drummer has clicked, in click order. */
+  selection: readonly ClipRef[];
+  /** A clip was clicked; `additive` when shift or meta was held. */
+  onSelect: (ref: ClipRef, additive: boolean) => void;
+  onClearSelection: () => void;
   busy: boolean;
   /** True while Splice is being searched: clips still without candidates pulse. */
   resolving: boolean;
@@ -62,11 +63,23 @@ export function SongArrangement({
     if (!row) byTrack.set(p.partId, (row = new Map()));
     row.set(p.occurrence, p);
   }
+  const selectedKeys = new Set(selection.map(clipRefKey));
+  const selectedSlots = new Set(selection.map((ref) => ref.slotId));
 
   const colStyle = (bars: number) => ({ flexGrow: bars, flexBasis: 0, minWidth: Math.max(MIN_COL_PX, bars * PX_PER_BAR) });
 
   return (
-    <div className="shrink-0 overflow-x-auto">
+    <div
+      className="shrink-0 select-none overflow-x-auto outline-none"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClearSelection();
+      }}
+      onClick={(e) => {
+        // The grid itself, not a clip or one of the buttons on it: a click on nothing clears.
+        if (!(e.target as HTMLElement).closest("button, a, [data-clip]")) onClearSelection();
+      }}
+    >
       <div className="flex min-w-max flex-col gap-1.5">
         {/* Header: the form, aligned with the columns below. */}
         <div className="grid gap-2" style={{ gridTemplateColumns: `${HEADER_PX}px 1fr` }}>
@@ -144,9 +157,11 @@ export function SongArrangement({
                 {plan.timeline.map((occ) => {
                   const placement = row?.get(occ.index);
                   const slot = placement ? slotById.get(placement.slotId) : undefined;
+                  const ref: ClipRef | null = placement ? { partId: placement.partId, occurrence: placement.occurrence, slotId: placement.slotId } : null;
+                  const selected = ref !== null && selectedKeys.has(clipRefKey(ref));
                   return (
                     <div key={occ.index} className="flex gap-px" style={colStyle(occ.bars)}>
-                      {placement && slot ? (
+                      {placement && slot && ref ? (
                         Array.from({ length: placement.repeats }, (_, i) => (
                           <Clip
                             key={i}
@@ -154,11 +169,12 @@ export function SongArrangement({
                             placement={placement}
                             repeat={i}
                             label={occ.label}
-                            selected={slot.id === selectedSlotId}
+                            selected={selected}
+                            kin={!selected && selectedSlots.has(slot.id)}
                             searching={resolving && slot.candidates.length === 0}
                             live={dawSlot.get(slot.id) ?? null}
                             copies={dawPlacements.get(`${slot.id}:${occ.index}`) ?? []}
-                            onSelect={() => onSelect(slot.id === selectedSlotId ? null : slot.id)}
+                            onSelect={(additive) => onSelect(ref, additive)}
                             onRest={busy ? null : () => onSetPlaying(track.partId, occ.index, false)}
                           />
                         ))
@@ -191,6 +207,7 @@ function Clip({
   repeat,
   label,
   selected,
+  kin,
   searching,
   live,
   copies,
@@ -201,14 +218,18 @@ function Clip({
   placement: Placement;
   repeat: number;
   label: string;
+  /** This clip is in the selection. */
   selected: boolean;
+  /** Not selected itself, but a selected clip plays the same slot — the pick they share. */
+  kin: boolean;
   /** Splice has not answered for this slot yet. */
   searching: boolean;
   /** The slot's session clip in Live, if the snapshot is known. */
   live: DawSlotStatus | null;
   /** The arrangement copies Live has, or is due, for this occurrence. Live's own clip length decides how many. */
   copies: DawPlacementStatus[];
-  onSelect: () => void;
+  /** `additive` when shift or meta was held. */
+  onSelect: (additive: boolean) => void;
   /** Rests the part for this occurrence; null while an edit cannot be made. */
   onRest: (() => void) | null;
 }) {
@@ -219,23 +240,26 @@ function Clip({
   const inLive = live?.state === "in-live";
   const placedCopies = copies.filter((c) => c.placed).length;
   const allPlaced = inLive && copies.length > 0 && placedCopies === copies.length;
+  const ring = selected ? " ring-1 ring-accent" : kin ? " ring-1 ring-accent/40" : "";
   const title = [
     slot.id,
     pick ? pick.fileName : "no pick yet",
     `${placement.loopBars}-bar loop, ${repeat + 1} of ${placement.repeats}`,
     slot.query,
     live && live.state !== "waiting" ? `Live: ${live.state}${live.lengthBeats !== null ? `, ${live.lengthBeats} beats` : ""}${copies.length ? `, ${placedCopies}/${copies.length} copies placed` : ""}` : "",
+    "click to select for the bandmate; shift-click for more",
   ]
     .filter(Boolean)
     .join("\n");
   return (
     <div
-      className={`relative flex h-14 min-w-0 flex-1 overflow-hidden rounded-sm border ${letterClass(label)}${onDisk ? " border-b-4 border-b-accent-2" : ""}${selected ? " ring-1 ring-accent" : ""}${searching ? " animate-pulse border-dashed" : ""}`}
+      data-clip
+      className={`relative flex h-14 min-w-0 flex-1 overflow-hidden rounded-sm border ${letterClass(label)}${onDisk ? " border-b-4 border-b-accent-2" : ""}${ring}${searching ? " animate-pulse border-dashed" : ""}`}
       title={onDisk ? `${title}\non disk: ${slot.resolved?.localPath ?? ""}` : title}
     >
       <button
         type="button"
-        onClick={onSelect}
+        onClick={(e) => onSelect(e.shiftKey || e.metaKey)}
         aria-pressed={selected}
         className="flex min-w-0 flex-1 cursor-pointer flex-col justify-between px-1.5 py-1 text-left"
       >

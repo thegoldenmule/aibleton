@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { MateProvider, useMate } from "../lib/useMate";
 import { useNow } from "../lib/useNow";
-import { WorkspaceSelectionProvider, useRequestContext } from "../lib/workspace";
+import { WorkspaceSelectionProvider, useClipSelection, useRequestContext } from "../lib/workspace";
 import { FALLBACK_ADAPTERS } from "../lib/status";
 import { AppHeader } from "./AppHeader";
 import { ConversationPane } from "./ConversationPane";
@@ -45,6 +45,7 @@ function Shell({ children }: { children: ReactNode }) {
   const now = useNow(15_000);
   // Where the drummer is standing, sent with whatever they type next.
   const requestContext = useRequestContext();
+  const { clear: clearSelection } = useClipSelection();
 
   const song = state?.song ?? null;
 
@@ -67,6 +68,7 @@ function Shell({ children }: { children: ReactNode }) {
             queued={queued}
             now={now}
             context={requestContext}
+            clearSelection={clearSelection}
             send={send}
             clearSong={clearSong}
           />

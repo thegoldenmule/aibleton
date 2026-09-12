@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ClipRefSchema, MAX_SELECTED_CLIPS } from "./songs.ts";
 
 export const CommandSourceSchema = z.enum(["api", "timer", "midi", "loop", "ableton", "test"]);
 export type CommandSource = z.infer<typeof CommandSourceSchema>;
@@ -57,6 +58,16 @@ export const RequestContextSchema = z.object({
    * `find_templates` searches names, and a chip has to be readable.
    */
   template: z.string().min(1).max(120).optional().catch(undefined),
+  /**
+   * The clips clicked on the song before typing, in click order: "this" and
+   * "these" in the message mean them. Identifiers only — the brain resolves
+   * them against the song it is already shown, so a ref that the song has
+   * since moved on from is reported stale rather than acted on. Sent with the
+   * one message and never kept by mate: the selection is the app's, and the
+   * next message says again what it is about. Over the cap it is dropped whole,
+   * like every hint: the words still go through.
+   */
+  selection: z.array(ClipRefSchema).min(1).max(MAX_SELECTED_CLIPS).optional().catch(undefined),
 });
 export type RequestContext = z.infer<typeof RequestContextSchema>;
 

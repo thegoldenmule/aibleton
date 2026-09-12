@@ -117,6 +117,38 @@ describe("api", () => {
     expect(body.context?.band).toBeUndefined();
   });
 
+  test("POST /commands passes the clicked clips through intact, in click order", async () => {
+    const { app, submitted } = build();
+    const selection = [
+      { partId: "bass-p", occurrence: 3, slotId: "bass-p:b" },
+      { partId: "drums-kit", occurrence: 0, slotId: "drums-kit:a" },
+    ];
+    const res = await app.request("/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: { type: "userRequest", text: "swap these", context: { page: "song", selection } } }),
+    });
+    expect(res.status).toBe(200);
+    const body = submitted[0]?.body as { context?: { page: string; selection?: unknown } };
+    expect(body.context?.page).toBe("song");
+    expect(body.context?.selection).toEqual(selection);
+  });
+
+  test("POST /commands drops a selection past the cap the way it drops any hint: page kept, words through, 200", async () => {
+    const { app, submitted } = build();
+    const selection = Array.from({ length: 17 }, (_, i) => ({ partId: "bass-p", occurrence: i, slotId: "bass-p:a" }));
+    const res = await app.request("/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: { type: "userRequest", text: "all of these", context: { page: "song", selection } } }),
+    });
+    expect(res.status).toBe(200);
+    const body = submitted[0]?.body as { text: string; context?: { page: string; selection?: unknown } };
+    expect(body.text).toBe("all of these");
+    expect(body.context?.page).toBe("song");
+    expect(body.context?.selection).toBeUndefined();
+  });
+
   test("POST /commands rejects an invalid body with 400", async () => {
     const { app, submitted } = build();
     const bad = await app.request("/commands", {

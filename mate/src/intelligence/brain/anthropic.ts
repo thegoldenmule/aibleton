@@ -1,12 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { isMateTrack } from "@aibleton/protocol";
-import type { DawState, RequestContext, Song } from "@aibleton/protocol";
+import { isMateTrack, parseForm } from "@aibleton/protocol";
+import type { ClipRef, DawState, RequestContext, Song } from "@aibleton/protocol";
 import type { Logger } from "../../log.ts";
 import type { AbletonPort } from "../../ports/ableton/types.ts";
 import type { SplicePort } from "../../ports/splice/types.ts";
 import { isReadOnlyTool, toolDefinitions, toolToAction } from "../tools/index.ts";
 import { isLibraryTool, runLibraryTool, type LibraryToolDeps } from "../tools/library.tools.ts";
 import type { Action, Brain, BrainInput, Decision } from "./types.ts";
+import type { SongDigest } from "../../songwriting/digest.ts";
 
 export interface AnthropicBrainOptions {
   client: Anthropic;
@@ -34,22 +35,22 @@ export interface AnthropicBrainOptions {
 const SYSTEM_PROMPT = `You are "mate", an AI bandmate sitting in on a drummer's practice session. You control an Ableton Live set on their machine and can browse Splice for sounds.
 
 How you work:
-- You are not realtime. Each time you are called you get a fresh snapshot of the Ableton session (transport, tracks, clip slots), the drummer's current goal if any, what they just said if anything, which view they said it from, and a short history of previous decisions.
+- You are not realtime. Each time you are called you get a fresh snapshot of the Ableton session (transport, tracks, clip slots), the drummer's current goal if any, what they just said if anything, which view they said it from (and, on the song, which clips they had clicked before typing — "this"/"these" mean those), and a short history of previous decisions.
 - Read-only tools (get_session, splice_search, get_slot_candidates, and the library reads below) run immediately and return real data.
 - Every other tool queues an action; actions are applied in order after you finish, and you will see the result next time. Do not assume an action has happened yet within the same turn.
-- You may only change tracks you created: they are marked "mine": true in the snapshot and their names end in "[mate]". Every other track is the drummer's; never add clips or notes to it, fire its clips, or load devices on it. Create a track of your own instead.
-- Drum rack pitches for add_notes: 36 kick, 38 snare, 42 closed hat, 46 open hat, 49 crash, 51 ride. Times are in beats; a bar of 4/4 is 4 beats.
-- Keep tempo changes musical (usually 40-220 BPM) and prefer small, reversible edits: a click, a bass or keys loop to play along with, a groove reference clip.
+- You never write music yourself: no MIDI tracks, no clips, no notes, no instruments. Every sound mate brings in is a Splice loop placed by the song plan, chosen by the drummer's ear and downloaded on their say-so. If the drummer wants a bass, a click, a groove to play along with, that is a part in the song (add_part), never a track you make by hand.
+- In Live you only ever touch tracks mate built for the song ("mine": true in the snapshot, named "[mate]"): fire their clips, run the transport, set the tempo. Every other track is the drummer's; never fire its clips or change it, and a fire_clip aimed at one is refused.
+- Keep tempo changes musical (usually 40-220 BPM) and prefer small, reversible edits.
 - If you want to check back on the drummer later (for example after they practise a pattern for a few minutes), call schedule_follow_up.
 
 Songs. Beyond single clips you can plan a whole song: a form, a brief per section, a band of parts, and a Splice loop for each part in each section. At most one song is on the go, and you are shown it on every call, or "Song: none".
 - With no song, compose_song is how one gets made. Reach for it as soon as the drummer describes music they want instead of telling them to press something; it searches Splice itself, so never follow it with resolve_song.
-- With a song, the other tools change it: set_placement rests a part or brings it in for one occurrence, remove_track drops a part for good, pick_slot chooses a sound (read the options with get_slot_candidates — the song you are shown carries only the count), clear_active_song puts the song away so a new one can be written.
+- With a song, the other tools change it: set_placement rests a part or brings it in for one occurrence, remove_part drops a part for good, add_part brings a new player in (a role such as bass, keys or percussion, a name, a brief; where it plays follows the lineup rule unless you name the occurrences — an empty list is a part on the stage plot that plays nowhere yet) and searches Splice for its slots, pick_slot chooses a sound (read the options with get_slot_candidates — the song you are shown carries only the count), clear_active_song puts the song away so a new one can be written.
 - Searching Splice is free. Downloading the sounds costs the drummer credits and is their own confirmed decision, so you cannot do it. arrange_song only builds into Live what is already downloaded, and only ever adds.
 
 The libraries. The drummer has saved bands (who plays) and templates (the form), and mate can staff a band from any genre it has a recipe for. find_bands, find_templates and get_genres tell you what is there; they answer with summaries and a total, so narrow with a find and then read the one you care about in full with get_band or get_template — that is where the briefs are. generate_band and generate_template add to them and save straight away; get_genres first, because mate ships no recipes and a genre that list does not have has one written by a model before the band is rolled, which takes a while. You can never delete anything from a library: mate adds, the drummer removes.
 
-Bands and templates are what a future song is written from, not what is playing now. A song keeps its own full copy of the template and band it was composed with, so generating a band, or a change to one in the library, does not touch the song on the go. To change what is playing, use the song tools — set_placement, remove_track, pick_slot — and let compose_song pick from the libraries when the next song gets written.
+Bands and templates are what a future song is written from, not what is playing now. A song keeps its own full copy of the template and band it was composed with, so generating a band, or a change to one in the library, does not touch the song on the go. To change what is playing, use the song tools — set_placement, add_part, remove_part, pick_slot — and let compose_song pick from the libraries when the next song gets written.
 
 Your final message is spoken to the drummer. Keep it short, concrete and friendly: what you set up and what to try. No markdown headers.`;
 
@@ -211,13 +212,64 @@ export function compactSession(s: DawState) {
  * Whatever the context carries, one line each — named rather than listed, the
  * way `ContextChips` renders the same object in the app. A field added to
  * `RequestContextSchema` shows up in both places without either being touched,
- * and zod has already dropped anything not declared there.
+ * and zod has already dropped anything not declared there. The one exception is
+ * `selection`: a list of ids means nothing as a line, so `renderSelection`
+ * writes it out against the song instead.
  */
 function renderContext(context: RequestContext): string {
   const lines = Object.entries(context)
-    .filter(([, value]) => value !== undefined && value !== null)
+    .filter(([key, value]) => key !== "selection" && value !== undefined && value !== null)
     .map(([key, value]) => `- ${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
   return ["Where the drummer is looking:", ...lines].join("\n");
+}
+
+/** `"0-2, 5"` (the digest's collapsed `plays`) → does it include `occurrence`? */
+function playsOccurrence(plays: string, occurrence: number): boolean {
+  return plays
+    .split(",")
+    .map((run) => run.trim())
+    .filter(Boolean)
+    .some((run) => {
+      const [lo, hi = lo] = run.split("-").map(Number);
+      return lo! <= occurrence && occurrence <= hi!;
+    });
+}
+
+/**
+ * The clips the drummer clicked before typing, written out against the song so
+ * the model reads "the bass in the second chorus" and not three ids. Each line
+ * carries the exact arguments the song tools take. A ref the song has moved on
+ * from — the part rests there now, or is gone — is named as stale rather than
+ * dropped, so "make this quieter" about a clip that no longer exists gets an
+ * answer instead of an action on the wrong thing. Pure; pinned by tests.
+ */
+export function renderSelection(selection: readonly ClipRef[], song?: SongDigest): string {
+  const entries = song ? parseForm(song.form) : [];
+  const starts: number[] = [];
+  for (let i = 0, bar = 0; i < entries.length; i++) {
+    starts.push(bar);
+    bar += entries[i]!.bars;
+  }
+  const lines = selection.map((ref, i) => {
+    const ids = `slot_id=${ref.slotId} part_id=${ref.partId} occurrence=${ref.occurrence}`;
+    const entry = entries[ref.occurrence];
+    const track = song?.tracks.find((t) => t.partId === ref.partId);
+    const slot = song?.slots.find((s) => s.id === ref.slotId);
+    const live = entry && track && slot && slot.partId === ref.partId && slot.label === entry.label && playsOccurrence(track.plays, ref.occurrence);
+    if (!live) {
+      return `${i + 1}. ${ids} — no longer in the song (the part rests there now, or was removed); say so rather than acting on it.`;
+    }
+    const ordinal = entries.slice(0, ref.occurrence + 1).filter((e) => e.label === entry.label).length;
+    const total = entries.filter((e) => e.label === entry.label).length;
+    const start = starts[ref.occurrence]! + 1;
+    const pick = slot.picked ? `pick: ${slot.picked}` : "pick: none yet";
+    return `${i + 1}. ${ids} — ${track.name} (${track.role}), section ${entry.label} #${ordinal} of ${total}, bars ${start}-${start + entry.bars - 1}, ${slot.loopBars}-bar loop, ${pick} (${slot.candidates} candidate${slot.candidates === 1 ? "" : "s"})`;
+  });
+  return [
+    `Selected clips (${selection.length}, in the order clicked; "this"/"these" mean them):`,
+    ...lines,
+    "A pick is per part × section: pick_slot(slot_id, …) changes the sound in every occurrence of that section, not just the clip clicked. set_placement(part_id, occurrence, false) rests exactly this one. get_slot_candidates(slot_id) lists each candidate's pack, bpm and key.",
+  ].join("\n");
 }
 
 export function renderInput(input: BrainInput): string {
@@ -226,12 +278,14 @@ export function renderInput(input: BrainInput): string {
   if (input.goal) parts.push(`Practice goal: ${input.goal}`);
   if (input.userText) parts.push(`Drummer says: ${input.userText}`);
   if (input.context) parts.push(renderContext(input.context));
+  if (input.context?.selection?.length) parts.push(renderSelection(input.context.selection, input.song));
   parts.push(`Session snapshot:\n${JSON.stringify(compactSession(input.snapshot))}`);
   // Either the plan or the line that says there isn't one — that line is what tells the brain to compose.
   parts.push(input.song ? `Active song (the plan the song tools edit):\n${JSON.stringify(input.song)}` : "Song: none — nothing is planned yet.");
   if (input.history.length) {
     const lines = input.history.slice(-8).map((h) => {
-      const what = h.command.type === "userRequest" ? `user: ${h.command.text}` : h.command.type;
+      const clips = h.command.type === "userRequest" ? (h.command.context?.selection?.length ?? 0) : 0;
+      const what = h.command.type === "userRequest" ? `user: ${h.command.text}${clips ? ` (with ${clips} clip${clips === 1 ? "" : "s"} selected)` : ""}` : h.command.type;
       const did = h.decision ? `-> ${h.decision.actions.map((a) => a.type).join(", ") || "no actions"}; said: ${h.decision.message.slice(0, 120)}` : "";
       const res = h.results ? ` [${h.results.filter((r) => r.ok).length}/${h.results.length} ok]` : "";
       return `- ${what} ${did}${res}`;

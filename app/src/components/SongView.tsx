@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { dawStatus, formTotalBars, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
+import { dawStatus, formTotalBars, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
 import { shortName } from "../lib/format";
 import { CandidateList } from "./CandidateList";
 import { FormStrip } from "./FormStrip";
@@ -17,6 +17,10 @@ interface Props {
   downloading: boolean;
   arranging: boolean;
   downloadProgress: DownloadProgress | null;
+  /** The clips the drummer has clicked for the bandmate, in click order; the candidates shown are the last one's slot. */
+  selection: readonly ClipRef[];
+  onSelectClip: (ref: ClipRef, additive: boolean) => void;
+  onClearSelection: () => void;
   onResolve: () => Promise<void>;
   onPick: (slotId: string, soundUuid: string) => Promise<void>;
   onDownload: () => Promise<void>;
@@ -30,12 +34,30 @@ interface Props {
  * The active song as the session mate intends to build: the brief in a row of
  * chips, the form as a roadmap, then the arrangement — every track laid out
  * along the form with its looped clips in each occurrence. Clicking a clip
- * opens that slot's Splice candidates below. This is mate's state, not Ableton's.
+ * selects it for the bandmate and opens its slot's Splice candidates below.
+ * This is mate's state, not Ableton's.
  */
-export function SongView({ song, session, spliceStub, abletonStub, resolving, downloading, arranging, downloadProgress, onResolve, onPick, onDownload, onArrange, onRemoveTrack, onSetPlaying }: Props) {
+export function SongView({
+  song,
+  session,
+  spliceStub,
+  abletonStub,
+  resolving,
+  downloading,
+  arranging,
+  downloadProgress,
+  selection,
+  onSelectClip,
+  onClearSelection,
+  onResolve,
+  onPick,
+  onDownload,
+  onArrange,
+  onRemoveTrack,
+  onSetPlaying,
+}: Props) {
   const { brief, plan } = song;
   const totalBars = formTotalBars(parseForm(song.template.form));
-  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const [confirmDownload, setConfirmDownload] = useState(false);
 
   const credits = pendingDownloadUuids(plan).length;
@@ -48,7 +70,9 @@ export function SongView({ song, session, spliceStub, abletonStub, resolving, do
   const slotsInLive = daw.slots.filter((s) => s.state === "in-live").length;
   const placed = daw.placements.filter((p) => p.placed).length;
   const liveDone = daw.steps.length === 0;
-  const selected = plan.slots.find((s) => s.id === selectedSlotId) ?? null;
+  // The candidates below are for the slot of the clip clicked last: with several selected, that is the one under the mouse.
+  const lastClip = selection[selection.length - 1];
+  const selected = lastClip ? plan.slots.find((s) => s.id === lastClip.slotId) ?? null : null;
   const selectedTrack = selected ? plan.tracks.find((t) => t.partId === selected.partId) ?? null : null;
 
   const swallow = (p: Promise<void>) => p.catch(() => undefined);
@@ -143,7 +167,7 @@ export function SongView({ song, session, spliceStub, abletonStub, resolving, do
                 ? "Get sounds first: only downloaded sounds go into Live"
                 : liveDone && session !== null
                   ? "Everything on disk is in Live"
-                  : "Create the song's tracks in Live and put every downloaded sound in place. Adds only; never touches your own tracks."
+                  : "Create the song's tracks in Live and put every downloaded sound in place; take out mate's own stale copies and retired tracks. Never touches your own tracks or clips."
             }
           >
             {arranging ? "building…" : liveDone && session !== null && slotsInLive > 0 ? "in Live ✓" : "build in Live"}
@@ -187,8 +211,9 @@ export function SongView({ song, session, spliceStub, abletonStub, resolving, do
       <SongArrangement
         song={song}
         daw={daw}
-        selectedSlotId={selectedSlotId}
-        onSelect={setSelectedSlotId}
+        selection={selection}
+        onSelect={onSelectClip}
+        onClearSelection={onClearSelection}
         busy={busy}
         resolving={resolving}
         onRemoveTrack={(partId) => swallow(onRemoveTrack(partId))}
@@ -200,7 +225,7 @@ export function SongView({ song, session, spliceStub, abletonStub, resolving, do
       ) : null}
 
       <p className="shrink-0 text-[10px] text-muted/70">
-        {plan.slots.length} sample slots · {picked} picked · {onDisk} on disk · {slotsInLive} in Live · “?” no pick yet, “○” picked, “✓” on disk, “▶” in Live · click a clip to choose its sound
+        {plan.slots.length} sample slots · {picked} picked · {onDisk} on disk · {slotsInLive} in Live · “?” no pick yet, “○” picked, “✓” on disk, “▶” in Live · click a clip to select it, shift-click for more, Esc clears
       </p>
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
-import type { Activity, ActivityKind, CommandSummary, ExternalCommand, Phase, RequestContext, Song, TranscriptEntry, TranscriptField } from "@aibleton/protocol";
+import type { Activity, ActivityKind, ClipRef, CommandSummary, ExternalCommand, Phase, RequestContext, Song, TranscriptEntry, TranscriptField } from "@aibleton/protocol";
 import { ACTIVITY_LABEL } from "../lib/status";
 import { PanelHeader } from "./ui/PanelHeader";
 
@@ -18,6 +18,8 @@ interface Props {
   now: number;
   /** What the bandmate is told about where the drummer is; shown as chips and sent with each message. */
   context: RequestContext;
+  /** Drops the clips selected on the song; the one gesture on them that lives here rather than on the grid. */
+  clearSelection: () => void;
   send: (command: ExternalCommand) => Promise<void>;
   clearSong: () => Promise<void>;
 }
@@ -35,7 +37,7 @@ const KIND_CLASS: Record<Exclude<TranscriptEntry["kind"], "step">, string> = {
  * bandmate decides whether that means writing a song or changing one — so the
  * box stays live while it works and a second message queues behind the first.
  */
-export function ConversationPane({ phase, disabled, song, transcript, activity, queued, now, context, send, clearSong }: Props) {
+export function ConversationPane({ phase, disabled, song, transcript, activity, queued, now, context, clearSelection, send, clearSong }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -135,7 +137,7 @@ export function ConversationPane({ phase, disabled, song, transcript, activity, 
       </div>
 
       <form onSubmit={onSubmit} className="flex flex-col gap-2 border-t border-line px-3 py-2">
-        <ContextChips context={context} />
+        <ContextChips context={context} song={song} onClearSelection={clearSelection} />
         <div className="flex items-stretch gap-2">
           {/* Live while mate works: a second message is queued and answered in turn, not refused. */}
           <textarea
@@ -201,12 +203,14 @@ function LiveKind({ kind }: { kind: ActivityKind }) {
  * is being told about where you are.
  *
  * It renders whatever fields `useRequestContext` returns rather than naming
- * them, so the selection and view state that join `page` later show up here
- * without touching this component.
+ * them, so view state that joins `page` later shows up here without touching
+ * this component. The one field it does name is `selection`: a list of ids is
+ * one chip per clip, read the way the grid reads, with a single clear button.
  */
-function ContextChips({ context }: { context: RequestContext }) {
-  const entries = Object.entries(context).filter(([, value]) => value !== undefined && value !== null);
-  if (entries.length === 0) return null;
+function ContextChips({ context, song, onClearSelection }: { context: RequestContext; song: Song | null; onClearSelection: () => void }) {
+  const { selection, ...rest } = context;
+  const entries = Object.entries(rest).filter(([, value]) => value !== undefined && value !== null);
+  if (entries.length === 0 && !selection?.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="text-[10px] uppercase tracking-wider text-muted/70">with</span>
@@ -220,7 +224,38 @@ function ContextChips({ context }: { context: RequestContext }) {
           <span className="text-accent-2">{typeof value === "string" ? value : JSON.stringify(value)}</span>
         </span>
       ))}
+      {selection?.map((clip) => <ClipChip key={`${clip.partId}@${clip.occurrence}`} clip={clip} song={song} />)}
+      {selection?.length ? (
+        <button
+          type="button"
+          onClick={onClearSelection}
+          className="rounded-sm border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted hover:border-accent hover:text-foreground"
+          title={`Clear the ${selection.length} selected clip${selection.length === 1 ? "" : "s"} (Esc on the grid does too)`}
+        >
+          ×
+        </button>
+      ) : null}
     </div>
+  );
+}
+
+/** One selected clip as the grid names it — the part, then the section letter and which time round it is. */
+function ClipChip({ clip, song }: { clip: ClipRef; song: Song | null }) {
+  const occ = song?.plan.timeline[clip.occurrence];
+  const nth = occ ? song!.plan.timeline.filter((o) => o.label === occ.label && o.index <= occ.index).length : clip.occurrence + 1;
+  const slot = song?.plan.slots.find((s) => s.id === clip.slotId);
+  const picked = slot ? (slot.candidates.find((c) => c.uuid === slot.pickedUuid)?.fileName ?? slot.resolved?.fileName ?? null) : null;
+  return (
+    <span
+      title={`${clip.slotId} at occurrence ${clip.occurrence}: ${picked ?? "no pick yet"}`}
+      className="flex items-baseline gap-1 rounded-sm border border-accent/50 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px]"
+    >
+      <span className="text-accent">{clip.partId}</span>
+      <span className="text-muted/70">·</span>
+      <span className="text-accent-2">
+        {occ?.label ?? "?"} #{nth}
+      </span>
+    </span>
   );
 }
 

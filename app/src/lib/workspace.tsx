@@ -2,7 +2,7 @@
 
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import type { RequestContext } from "@aibleton/protocol";
+import { clipRefKey, MAX_SELECTED_CLIPS, type ClipRef, type RequestContext } from "@aibleton/protocol";
 
 /**
  * The workspaces the rail moves between, in rail order. One list, so the rail
@@ -20,27 +20,55 @@ export function pageFor(pathname: string): string {
   return WORKSPACES.find((w) => w.href === pathname)?.page ?? "song";
 }
 
-/** Everything in the context except the page, which the route already knows. */
-type Selection = Omit<RequestContext, "page">;
+/** Everything in the context except the page and the clips, which have owners of their own. */
+type Selection = Omit<RequestContext, "page" | "selection">;
 
 interface SelectionApi {
   selection: Selection;
   publish: (next: Selection) => void;
+  clips: ClipRef[];
+  /** Plain click replaces; `additive` (shift/meta) toggles membership, keeping click order. */
+  toggle: (ref: ClipRef, additive: boolean) => void;
+  clear: () => void;
+  /** Drop every clip `keep` rejects — the song moved on under it. */
+  prune: (keep: (ref: ClipRef) => boolean) => void;
 }
 
 const SelectionContext = createContext<SelectionApi | null>(null);
+
+function sameClip(a: ClipRef, b: ClipRef): boolean {
+  return clipRefKey(a) === clipRefKey(b) && a.slotId === b.slotId;
+}
 
 /**
  * Holds what the workspace has selected, for the composer that sits beside it.
  *
  * It is here rather than in `useMate` because this is not mate's picture of
  * anything: it is where the drummer is looking, which only the page knows and
- * only the message they type next cares about.
+ * only the message they type next cares about. The clicked clips live here
+ * too, and not in `SongView`, because the chips and the clear button are on
+ * the conversation, which the router never unmounts.
  */
 export function WorkspaceSelectionProvider({ children }: { children: ReactNode }) {
   const [selection, setSelection] = useState<Selection>({});
+  const [clips, setClips] = useState<ClipRef[]>([]);
   const publish = useCallback((next: Selection) => setSelection(next), []);
-  const value = useMemo(() => ({ selection, publish }), [selection, publish]);
+  const toggle = useCallback((ref: ClipRef, additive: boolean) => {
+    setClips((current) => {
+      const at = current.findIndex((c) => sameClip(c, ref));
+      if (!additive) return at !== -1 && current.length === 1 ? [] : [ref];
+      if (at !== -1) return current.filter((_, i) => i !== at);
+      return current.length >= MAX_SELECTED_CLIPS ? current : [...current, ref];
+    });
+  }, []);
+  const clear = useCallback(() => setClips((current) => (current.length === 0 ? current : [])), []);
+  const prune = useCallback((keep: (ref: ClipRef) => boolean) => {
+    setClips((current) => {
+      const next = current.filter(keep);
+      return next.length === current.length ? current : next;
+    });
+  }, []);
+  const value = useMemo(() => ({ selection, publish, clips, toggle, clear, prune }), [selection, publish, clips, toggle, clear, prune]);
   return <SelectionContext value={value}>{children}</SelectionContext>;
 }
 
@@ -51,7 +79,7 @@ export function WorkspaceSelectionProvider({ children }: { children: ReactNode }
  *
  * The effect keys on the serialised selection rather than the object, which is
  * a fresh literal on every render: that keeps this hook general, so the band or
- * template or open slot that joins `recipe` later needs no change here.
+ * template that joins `recipe` later needs no change here.
  */
 export function usePublishSelection(selection: Selection): void {
   const api = use(SelectionContext);
@@ -64,20 +92,43 @@ export function usePublishSelection(selection: Selection): void {
   }, [publish, key]);
 }
 
+const NO_CLIPS: ClipRef[] = [];
+const noop = () => undefined;
+
+/**
+ * The clips clicked on the song, in click order, and the three ways they
+ * change. The song page owns the clicks and the pruning; the conversation
+ * shows them as chips with one clear button. They are not cleared on
+ * navigation, only hidden from the context — walk to the bands page and back
+ * and your clips are still lit.
+ */
+export function useClipSelection(): Pick<SelectionApi, "clips" | "toggle" | "clear" | "prune"> {
+  const api = use(SelectionContext);
+  return {
+    clips: api?.clips ?? NO_CLIPS,
+    toggle: api?.toggle ?? noop,
+    clear: api?.clear ?? noop,
+    prune: api?.prune ?? noop,
+  };
+}
+
 /**
  * What the bandmate is told about where the drummer was standing when they
  * typed — sent with every message, and shown as chips above the box so it is
- * never a secret.
- *
- * The page comes from the route; everything else comes from the page itself
- * through `usePublishSelection`. **This is the one place the rest of it
- * grows**: which slot is open, what the arrangement is scrolled to. Everything
- * added here shows up as a chip on its own, and as a line in the brain's
- * prompt, because both ends render whatever fields this returns.
+ * never a secret. The page comes from the route, the page's own selection
+ * through `usePublishSelection`, and the clicked clips ride as `selection` only
+ * from the song page, since "this clip" means nothing said from the bands page.
+ * **This is the one place the rest of it grows**: both ends render whatever
+ * fields this returns.
  */
 export function useRequestContext(): RequestContext {
   const api = use(SelectionContext);
   const page = pageFor(usePathname());
   const selection = api?.selection;
-  return useMemo(() => ({ page, ...selection }), [page, selection]);
+  const clips = api?.clips;
+  return useMemo(() => {
+    const context: RequestContext = { page, ...selection };
+    if (page === "song" && clips && clips.length > 0) context.selection = clips;
+    return context;
+  }, [page, selection, clips]);
 }
