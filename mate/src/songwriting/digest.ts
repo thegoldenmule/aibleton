@@ -1,5 +1,5 @@
 import { keyName, parseForm, slotDownloaded } from "@aibleton/protocol";
-import type { Song } from "@aibleton/protocol";
+import type { Song, SongHistory } from "@aibleton/protocol";
 
 /**
  * What the brain is told about the active song. A whole `Song` is 56 KB
@@ -72,6 +72,8 @@ export interface SongDigest {
     picked: number;
     downloaded: number;
   };
+  /** The undo stack: steps back and forward, and what the next undo would take back (null with none). */
+  history: { undo: number; redo: number; last: string | null };
 }
 
 /** `[0,1,2,5]` → `"0-2, 5"`. A dense grid over a twelve-part form is a few characters this way. */
@@ -87,9 +89,14 @@ function collapse(indexes: readonly number[]): string {
   return runs.join(", ");
 }
 
-/** Everything the brain needs to talk about a song, and nothing that costs tokens to carry. */
-export function songDigest(song: Song): SongDigest {
+/**
+ * Everything the brain needs to talk about a song, and nothing that costs tokens to carry.
+ * `history` is the song's undo stack as the store last announced it; one for another song is
+ * ignored, and none reads as an empty stack.
+ */
+export function songDigest(song: Song, history?: SongHistory | null): SongDigest {
   const { plan } = song;
+  const stacks = history && history.songId === song.id ? history : null;
   const fileNameOf = (slotId: string, uuid: string): string | null => {
     const slot = plan.slots.find((s) => s.id === slotId)!;
     if (slot.resolved?.soundUuid === uuid) return slot.resolved.fileName;
@@ -150,5 +157,6 @@ export function songDigest(song: Song): SongDigest {
       picked: slots.filter((s) => s.picked !== null).length,
       downloaded: slots.filter((s) => s.downloaded).length,
     },
+    history: { undo: stacks?.undo.length ?? 0, redo: stacks?.redo.length ?? 0, last: stacks?.undo.at(-1)?.label ?? null },
   };
 }

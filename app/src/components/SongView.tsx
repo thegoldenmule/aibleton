@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { bannedPicks, dawStatus, formTotalBars, isRestRef, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type AddPartRequest, type BanRecord, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
+import { bannedPicks, dawStatus, formTotalBars, isRestRef, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type AddPartRequest, type BanRecord, type ClipRef, type DownloadProgress, type DawState, type Song, type SongHistory } from "@aibleton/protocol";
 import { shortName } from "../lib/format";
 import { CandidateList } from "./CandidateList";
 import { FormStrip } from "./FormStrip";
 import { SongArrangement } from "./SongArrangement";
+import { SongHistoryList } from "./SongHistoryList";
 
 interface Props {
   song: Song;
@@ -19,6 +20,11 @@ interface Props {
   /** True while mate is changing the plan: a part coming in, going out or moving. */
   editing: boolean;
   downloadProgress: DownloadProgress | null;
+  /** The song's undo and redo stacks as mate announced them; null before the first announcement. */
+  history: SongHistory | null;
+  /** Takes back the last step, whoever made it; rejects when the stack is empty. */
+  onUndo: () => Promise<void>;
+  onRedo: () => Promise<void>;
   /** The clips the drummer has clicked for the bandmate, in click order; the candidates shown are the last one's slot. */
   selection: readonly ClipRef[];
   /** The banned Splice packs, for marking picks a ban has caught up with. */
@@ -55,6 +61,9 @@ export function SongView({
   arranging,
   editing,
   downloadProgress,
+  history,
+  onUndo,
+  onRedo,
   selection,
   bans,
   onBanPack,
@@ -108,6 +117,26 @@ export function SongView({
             “{song.request.text}”
           </span>
           <span className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy || !history || history.undo.length === 0}
+              onClick={() => void swallow(onUndo())}
+              className="rounded-sm border border-line bg-panel-2 px-2 py-1 font-mono text-xs text-muted disabled:cursor-not-allowed disabled:opacity-40"
+              title={history?.undo.length ? `undo: ${history.undo[history.undo.length - 1]!.label} (⌘Z)` : "Nothing to undo"}
+              aria-label="undo"
+            >
+              ↶{history && history.undo.length > 0 ? ` ${history.undo.length}` : ""}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !history || history.redo.length === 0}
+              onClick={() => void swallow(onRedo())}
+              className="rounded-sm border border-line bg-panel-2 px-2 py-1 font-mono text-xs text-muted disabled:cursor-not-allowed disabled:opacity-40"
+              title={history?.redo.length ? `redo: ${history.redo[history.redo.length - 1]!.label} (⇧⌘Z)` : "Nothing to redo"}
+              aria-label="redo"
+            >
+              ↷{history && history.redo.length > 0 ? ` ${history.redo.length}` : ""}
+            </button>
             <button
               type="button"
               disabled={busy}
@@ -227,6 +256,7 @@ export function SongView({
           ) : null}
           {spliceStub ? <span className="font-mono text-[10px] text-muted/70"> · splice stub: placeholder files, no credits spent</span> : null}
         </p>
+        <SongHistoryList history={history} />
       </div>
 
       <SongArrangement

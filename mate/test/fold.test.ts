@@ -8,6 +8,7 @@ import { silentLogger } from "../src/log.ts";
 import { ScriptedBrain } from "../src/intelligence/brain/scripted.ts";
 import { AgentLoop } from "../src/intelligence/loop.ts";
 import { FakeAbleton, FakeSplice } from "./helpers/fakes.ts";
+import { fixtureSong } from "./helpers/song.ts";
 
 function command(id: string, at = id.length): CommandSummary {
   return { id, at, source: "api", type: "userRequest", summary: id };
@@ -87,6 +88,27 @@ describe("the shared fold", () => {
     const state = applyMateEvent(emptyState(), { type: "message", text: "hello", requestId: "r1" });
     expect(state.lastMessage).toBe("hello");
     expect(state.transcript).toEqual([]);
+  });
+
+  test("song.history folds onto the active song, and a song.changed to another id (or none) clears it", async () => {
+    const song = await fixtureSong({ id: "s1" });
+    const other = await fixtureSong({ id: "s2" });
+    const history: MateEvent = { type: "song.history", history: { songId: "s1", undo: [{ at: 1, label: "resting bass-p in 2" }], redo: [] } };
+
+    // Nothing to describe yet: with no song, or another song, the announcement is ignored.
+    const empty = emptyState();
+    expect(applyMateEvent(empty, history)).toBe(empty);
+    const withOther = applyMateEvent(emptyState(), { type: "song.changed", song: other });
+    expect(applyMateEvent(withOther, history)).toBe(withOther);
+
+    const withSong = applyMateEvent(emptyState(), { type: "song.changed", song });
+    const announced = applyMateEvent(withSong, history);
+    expect(announced.songHistory?.undo.map((e) => e.label)).toEqual(["resting bass-p in 2"]);
+
+    // The same song again — an edit publishing — keeps the stack; another song, or none, clears it.
+    expect(applyMateEvent(announced, { type: "song.changed", song }).songHistory).toBe(announced.songHistory);
+    expect(applyMateEvent(announced, { type: "song.changed", song: other }).songHistory).toBeNull();
+    expect(applyMateEvent(announced, { type: "song.changed", song: null }).songHistory).toBeNull();
   });
 
   /** A skipped re-render in the app, and a replayed no-op that stays a no-op. */

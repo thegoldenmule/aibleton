@@ -337,6 +337,8 @@ export function actionTrack(action: Action): number | undefined {
     case "addPart":
     case "removePart":
     case "arrangeSong":
+    case "undoSong":
+    case "redoSong":
       // Song actions name no Live track on purpose: they change mate's plan, and the one that does
       // reach Live (arrange) only ever touches tracks mate made itself, by construction in
       // `dawStatus`. Their guard is the service, not the ownership filter below.
@@ -370,6 +372,8 @@ const SONG_EDIT_ACTIONS: ReadonlySet<ActionType> = new Set<ActionType>([
   "addPart",
   "removePart",
   "arrangeSong",
+  "undoSong",
+  "redoSong",
 ]);
 
 /**

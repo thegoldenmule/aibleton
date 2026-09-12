@@ -55,6 +55,8 @@ describe("event classification", () => {
       { type: "queue.changed", queued: [] },
       { type: "adapters", status: { ableton: "stub", splice: "stub", brain: "scripted" } },
       { type: "cancelled", requestId: "r1" },
+      // The undo stack has a file of its own per song; the journal would only ever hold a stale copy.
+      { type: "song.history", history: { songId: "s1", undo: [{ at: 1, label: "resting bass-p in 2" }], redo: [] } },
     ];
     for (const event of volatile) expect(toJournaled(event)).toBeNull();
   });

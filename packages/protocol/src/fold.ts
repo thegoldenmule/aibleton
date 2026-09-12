@@ -29,6 +29,7 @@ export function emptyState(): StateResponse {
     transcript: [],
     activity: null,
     queued: [],
+    songHistory: null,
   };
 }
 
@@ -69,8 +70,19 @@ export function applyMateEvent(state: StateResponse, event: MateEvent, opts: Fol
       return { ...state, adapters: event.status };
     case "goal.changed":
       return { ...state, goal: event.goal };
-    case "song.changed":
-      return { ...state, song: event.song };
+    case "song.changed": {
+      // The undo stack is per song id, so a stack that was announced for another song (or for a
+      // song that has just gone) is cleared here rather than left describing the wrong thing.
+      // Same id, same stack: an edit publishes `song.changed` and then `song.history`, in that
+      // order, and the stack must not flicker to null in between.
+      const keep = state.songHistory !== null && event.song !== null && state.songHistory.songId === event.song.id;
+      return { ...state, song: event.song, songHistory: keep ? state.songHistory : null };
+    }
+    case "song.history":
+      // Only ever for the active song: the service checks before it announces, and a stale
+      // announcement for a song that is no longer active would otherwise describe the wrong one.
+      if (state.song === null || state.song.id !== event.history.songId) return state;
+      return { ...state, songHistory: event.history };
     case "transcript.appended": {
       // Deduped by id, for the same reason as `command.received`. Entries are
       // identified before the event is emitted, so the fold only ever appends

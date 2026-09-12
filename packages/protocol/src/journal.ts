@@ -34,6 +34,8 @@ export const VOLATILE_EVENT_TYPES = [
   "download.progress",
   "cancelled",
   "state.replaced",
+  // The undo stack has a file of its own per song and is announced again whenever the song is.
+  "song.history",
 ] as const;
 
 export type DurableEventType = (typeof DURABLE_EVENT_TYPES)[number];
@@ -116,6 +118,7 @@ export function toJournaled(event: MateEvent): JournaledEvent | null {
     case "download.progress":
     case "cancelled":
     case "state.replaced":
+    case "song.history":
       return null;
     default: {
       const never: never = event;

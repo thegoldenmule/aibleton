@@ -26,6 +26,8 @@ export default function SongPage() {
     removePart,
     setPlaying,
     buildInLive,
+    undo,
+    redo,
   } = useMate();
 
   const { bans, ban } = useBans();
@@ -66,6 +68,29 @@ export default function SongPage() {
   const arranging = activity?.kind === "arrange";
   // A part coming in, going out or changing where it plays: brief, but a second edit must wait for it.
   const editing = activity?.kind === "edit";
+  const history = state?.songHistory ?? null;
+  // ⌘Z / ⌃Z undoes and ⇧⌘Z / ⌘Y redoes, the same as the ↶/↷ buttons: disabled the same way, and
+  // left alone while the drummer is typing in a field so the browser's own undo still works there.
+  const busy = resolving || downloading || arranging || editing;
+  useEffect(() => {
+    if (!songId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const wantsUndo = key === "z" && !e.shiftKey;
+      const wantsRedo = (key === "z" && e.shiftKey) || key === "y";
+      if (!wantsUndo && !wantsRedo) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (busy) return;
+      const stack = wantsUndo ? history?.undo : history?.redo;
+      if (!stack || stack.length === 0) return;
+      e.preventDefault();
+      void (wantsUndo ? undo(songId) : redo(songId)).catch(() => undefined);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [songId, history, busy, undo, redo]);
 
   return (
     <WorkspacePanel
@@ -93,6 +118,9 @@ export default function SongPage() {
           arranging={arranging}
           editing={editing}
           downloadProgress={downloadProgress}
+          history={history}
+          onUndo={() => undo(song.id)}
+          onRedo={() => redo(song.id)}
           selection={clips}
           bans={bans}
           // Search is free, so a ban is followed by the search that makes it count: the pack's picks

@@ -1,5 +1,5 @@
-import { SongSchema, pendingDownloadUuids } from "@aibleton/protocol";
-import type { DownloadProgress, DownloadSongResponse, Song } from "@aibleton/protocol";
+import { SongSchema, pendingDownloadUuids, slotDownloaded } from "@aibleton/protocol";
+import type { DownloadProgress, DownloadSongResponse, ResolvedSample, Song } from "@aibleton/protocol";
 import type { Logger } from "../log.ts";
 import type { SplicePort } from "../ports/splice/types.ts";
 
@@ -45,6 +45,27 @@ export function reuseDownloaded(song: Song): Song {
   let changed = false;
   const slots = song.plan.slots.map((slot) => {
     if (!slot.pickedUuid || slot.resolved?.soundUuid === slot.pickedUuid) return slot;
+    const found = onDisk.get(slot.pickedUuid);
+    if (!found) return slot;
+    changed = true;
+    return { ...slot, resolved: found };
+  });
+  return changed ? SongSchema.parse({ ...song, plan: { ...song.plan, slots } }) : song;
+}
+
+/**
+ * `reuseDownloaded`, with `alsoOnDisk`'s files counted too. An undo restores a
+ * snapshot taken before a download, and the pick it brings back may have
+ * landed on disk since — on the song as it is now, not on the snapshot.
+ */
+export function reuseDownloadedFrom(song: Song, alsoOnDisk: Song): Song {
+  const onDisk = new Map<string, ResolvedSample>();
+  for (const source of [alsoOnDisk, song]) {
+    for (const slot of source.plan.slots) if (slot.resolved?.localPath) onDisk.set(slot.resolved.soundUuid, slot.resolved);
+  }
+  let changed = false;
+  const slots = song.plan.slots.map((slot) => {
+    if (!slot.pickedUuid || slotDownloaded(slot)) return slot;
     const found = onDisk.get(slot.pickedUuid);
     if (!found) return slot;
     changed = true;

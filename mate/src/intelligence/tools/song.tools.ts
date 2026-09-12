@@ -110,6 +110,20 @@ export const SONG_ACTION_TOOLS: Tool[] = [
     input_schema: { type: "object", properties: {}, additionalProperties: false },
     strict: true,
   },
+  {
+    name: "undo_last_change",
+    description:
+      "Take back the last change to the active song — a pick, a placement, a part in or out, a search that moved the picks — whoever made it, you or the drummer. One step per call; call again for the step before. The song you are shown says how many steps there are and what the next one would take back. Downloads and what is built in Live are facts, not steps: they stay, and a pick that comes back is still on disk if it was. Composing is not a step either; clear_active_song is how a song is put away.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    strict: true,
+  },
+  {
+    name: "redo_last_change",
+    description:
+      "Put back the last change undo_last_change took back. Only while nothing else has changed the song since: any new change clears what can be redone.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    strict: true,
+  },
 ];
 
 /** Map a mutating song tool call onto a domain Action. None of them carry a song id: they mean the active song. */
@@ -148,6 +162,10 @@ export function songToolToAction(name: string, input: Record<string, unknown>): 
       return { type: "removePart", partId: String(input.part_id) };
     case "arrange_song":
       return { type: "arrangeSong" };
+    case "undo_last_change":
+      return { type: "undoSong" };
+    case "redo_last_change":
+      return { type: "redoSong" };
     default:
       return null;
   }

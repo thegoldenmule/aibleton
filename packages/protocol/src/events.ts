@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ActivitySchema, AdapterStatusSchema, PhaseSchema, DawStateSchema, TranscriptEntrySchema } from "./state.ts";
 import { CommandSummarySchema } from "./commands.ts";
 import { SongSchema } from "./songs.ts";
-import { StateResponseSchema } from "./api.ts";
+import { SongHistorySchema, StateResponseSchema } from "./api.ts";
 import { eventTypesOf } from "./log.ts";
 
 /**
@@ -46,6 +46,12 @@ export const MateEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("adapters"), status: AdapterStatusSchema }),
   z.object({ type: z.literal("goal.changed"), goal: z.string().nullable() }),
   z.object({ type: z.literal("song.changed"), song: SongSchema.nullable() }),
+  /**
+   * The active song's undo stack moved: a step was recorded, undone or redone,
+   * or a song became active and its stack was read back. Volatile: the stack
+   * lives in its own per-song file and is announced again whenever the song is.
+   */
+  z.object({ type: z.literal("song.history"), history: SongHistorySchema }),
   z.object({ type: z.literal("transcript.appended"), entry: TranscriptEntrySchema }),
   z.object({ type: z.literal("download.progress"), progress: DownloadProgressSchema }),
   /** The one slow thing mate is doing, or null when it is at rest. */

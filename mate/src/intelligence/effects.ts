@@ -9,7 +9,7 @@ import type { Logger } from "../log.ts";
 import type { AbletonPort } from "../ports/ableton/types.ts";
 import type { SplicePort } from "../ports/splice/types.ts";
 import { layTemplate, staffBand } from "../songwriting/library.ts";
-import type { SongService } from "../songwriting/service.ts";
+import { NothingToRedoError, NothingToUndoError, type SongService } from "../songwriting/service.ts";
 import type { Action, ActionResult, Brain } from "./brain/types.ts";
 import type { Effect } from "./machine.ts";
 
@@ -293,6 +293,19 @@ export class EffectRunner {
         const out = await songs.arrange(songs.requireActive(), signal, requestId);
         // `arrange` already says the sentence to the drummer; this is the trail line, not a repeat.
         return `${out.applied.length} applied${out.failed.length ? `, ${out.failed.length} failed` : ""}`;
+      }
+      case "undoSong":
+      case "redoSong": {
+        const songs = this.songs();
+        const active = songs.requireActive();
+        try {
+          const out = action.type === "undoSong" ? await songs.undo(active, requestId) : await songs.redo(active, requestId);
+          return `${action.type === "undoSong" ? "undid" : "redid"} ${out.label}`;
+        } catch (err) {
+          // An empty stack is an answer, not a failure: a throw would park the machine in `error`.
+          if (err instanceof NothingToUndoError || err instanceof NothingToRedoError) return err.message;
+          throw err;
+        }
       }
       // The libraries. These go through the same `staffBand`/`layTemplate` the app's generate
       // buttons call, and then save — the routes hand back a draft for the drummer to confirm,

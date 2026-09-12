@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { isReadOnlyTool, toolDefinitions, toolToAction } from "../src/intelligence/tools/index.ts";
 
 const names = (ctx?: Parameters<typeof toolDefinitions>[0]) => toolDefinitions(ctx).map((t) => t.name);
-const SONG_EDIT = ["clear_active_song", "resolve_song", "pick_slot", "set_placement", "add_part", "remove_part", "arrange_song"];
+const SONG_EDIT = ["clear_active_song", "resolve_song", "pick_slot", "set_placement", "add_part", "remove_part", "arrange_song", "undo_last_change", "redo_last_change"];
 
 describe("toolDefinitions", () => {
   test("with no song, compose is the only song tool on offer", () => {
@@ -114,6 +114,9 @@ describe("song tool calls become actions", () => {
     // The old name is gone, not aliased: a stale tool call must fail loudly rather than drop a part.
     expect(toolToAction("remove_track", { part_id: "guitar-strat" })).toBeNull();
     expect(toolToAction("arrange_song", {})).toEqual({ type: "arrangeSong" });
+    // One step per call, no arguments: which step is the stack's business, not the model's.
+    expect(toolToAction("undo_last_change", {})).toEqual({ type: "undoSong" });
+    expect(toolToAction("redo_last_change", {})).toEqual({ type: "redoSong" });
     expect(toolToAction("no_such_tool", {})).toBeNull();
   });
 

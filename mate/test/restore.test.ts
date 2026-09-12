@@ -88,6 +88,7 @@ describe("restoreStore", () => {
       activity: null,
       queued: [],
       adapters: { ableton: "stub", splice: "stub", brain: "scripted" },
+      songHistory: null,
     });
     // The durable half really is there, ids and all.
     expect(store.getGoal()).toBe("keep time at 120");

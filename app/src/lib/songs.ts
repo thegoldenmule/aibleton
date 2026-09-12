@@ -5,8 +5,10 @@ import {
   DeleteSongResponseSchema,
   DownloadSongResponseSchema,
   ResolveSongResponseSchema,
+  SongHistoryResponseSchema,
   SongListResponseSchema,
   SongResponseSchema,
+  UndoSongResponseSchema,
   type AddPartRequest,
   type ArrangeSongResponse,
   type DownloadSongResponse,
@@ -14,6 +16,8 @@ import {
   type ResolveSongResponse,
   type SetPlacementRequest,
   type Song,
+  type SongHistory,
+  type UndoSongResponse,
 } from "@aibleton/protocol";
 import { request } from "./mate";
 
@@ -81,4 +85,20 @@ export async function addPart(id: string, body: AddPartRequest): Promise<Song> {
 export async function removePart(id: string, partId: string): Promise<Song> {
   const { song } = await request(`/songs/${encodeURIComponent(id)}/parts/${encodeURIComponent(partId)}`, SongResponseSchema, { method: "DELETE" });
   return song;
+}
+
+/** Takes back the last recorded change to the song, whoever made it. An empty stack is a 409, which surfaces as a thrown error. */
+export function undoSong(id: string): Promise<UndoSongResponse> {
+  return request(`/songs/${encodeURIComponent(id)}/undo`, UndoSongResponseSchema, { method: "POST" });
+}
+
+/** Puts back the last change undone. Any new change since has cleared it (409). */
+export function redoSong(id: string): Promise<UndoSongResponse> {
+  return request(`/songs/${encodeURIComponent(id)}/redo`, UndoSongResponseSchema, { method: "POST" });
+}
+
+/** The song's undo and redo stacks, labels and times only. The stream carries the same picture for the active song. */
+export async function getSongHistory(id: string): Promise<SongHistory> {
+  const { history } = await request(`/songs/${encodeURIComponent(id)}/history`, SongHistoryResponseSchema);
+  return history;
 }

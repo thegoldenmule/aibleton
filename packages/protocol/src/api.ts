@@ -14,6 +14,22 @@ import { SessionSummarySchema } from "./sessions.ts";
 export const HealthResponseSchema = z.object({ ok: z.literal(true), uptimeMs: z.number() });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
+/** One step on a song's undo stack, as the app shows it: when, and what the step was called. The snapshot itself stays in mate. */
+export const SongHistoryEntrySchema = z.object({ at: z.number(), label: z.string().min(1) });
+export type SongHistoryEntry = z.infer<typeof SongHistoryEntrySchema>;
+
+/**
+ * A song's undo and redo stacks, oldest first: the **last** `undo` entry is
+ * what undo restores next, the last `redo` entry what redo puts back. Per song
+ * id — undoing which song is active is not on this stack.
+ */
+export const SongHistorySchema = z.object({
+  songId: z.string().min(1),
+  undo: z.array(SongHistoryEntrySchema),
+  redo: z.array(SongHistoryEntrySchema),
+});
+export type SongHistory = z.infer<typeof SongHistorySchema>;
+
 export const StateResponseSchema = z.object({
   daw: DawStateSchema.nullable(),
   phase: PhaseSchema,
@@ -30,6 +46,8 @@ export const StateResponseSchema = z.object({
   activity: ActivitySchema.nullable(),
   /** Requests that arrived mid-turn and are waiting their turn, oldest first. */
   queued: z.array(CommandSummarySchema),
+  /** The active song's undo stack, or null when there is no song (or it has not been announced yet). */
+  songHistory: SongHistorySchema.nullable(),
 });
 export type StateResponse = z.infer<typeof StateResponseSchema>;
 
@@ -217,6 +235,18 @@ export const ArrangeSongResponseSchema = z.object({
   notes: z.array(z.string()),
 });
 export type ArrangeSongResponse = z.infer<typeof ArrangeSongResponseSchema>;
+
+/** Body of `GET /songs/:id/history`: the same shape the SSE `song.history` event carries. */
+export const SongHistoryResponseSchema = z.object({ history: SongHistorySchema });
+export type SongHistoryResponse = z.infer<typeof SongHistoryResponseSchema>;
+
+/**
+ * Response of `POST /songs/:id/undo` and `/redo`: the song as restored and
+ * the label of the step that was taken back (or put back). An empty stack is
+ * a 409, never an empty 200.
+ */
+export const UndoSongResponseSchema = z.object({ song: SongSchema, label: z.string().min(1) });
+export type UndoSongResponse = z.infer<typeof UndoSongResponseSchema>;
 
 /**
  * Response of `GET /sessions`, most recently updated first. `currentId` is

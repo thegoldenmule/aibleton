@@ -391,6 +391,49 @@ describe("AgentLoop song actions", () => {
     expect(h.brain.calls[2]?.song).toBeUndefined();
   });
 
+  test("undo and redo are one step each, the digest says what the next undo would take back, and an empty stack is a sentence", async () => {
+    const h = await songHarness([
+      { message: "Here you go.", actions: [{ type: "composeSong", text: "funky" }] },
+      { message: "Resting the bass.", actions: [{ type: "setPlacement", partId: "bass-p", occurrence: 1, plays: false }] },
+      { message: "Back it comes.", actions: [{ type: "undoSong" }] },
+      { message: "And out again.", actions: [{ type: "redoSong" }, { type: "redoSong" }] },
+      { message: "Nothing left to take back.", actions: [{ type: "undoSong" }, { type: "undoSong" }] },
+    ]);
+    h.loop.submit({ type: "userRequest", text: "funky" }, "api");
+    await h.loop.settle();
+    const composed = h.store.getSong()!;
+    const bassIn = () => h.store.getSong()!.plan.placements.filter((p) => p.partId === "bass-p").map((p) => p.occurrence);
+
+    h.loop.submit({ type: "userRequest", text: "bass out of the second bit" }, "api");
+    await h.loop.settle();
+    expect(bassIn()).toEqual([0, 2, 3]);
+    expect(h.store.getSongHistory()?.undo.map((e) => e.label)).toEqual(["resting bass-p in 2"]);
+
+    h.loop.submit({ type: "userRequest", text: "undo that" }, "api");
+    await h.loop.settle();
+    // The brain deciding on the undo had already been told what it would take back.
+    expect(h.brain.calls[2]?.song?.history).toEqual({ undo: 1, redo: 0, last: "resting bass-p in 2" });
+    expect(h.events.ofType("action.applied").at(-1)?.detail).toBe("undid resting bass-p in 2");
+    expect(h.store.getSong()!.plan.placements).toEqual(composed.plan.placements);
+
+    h.loop.submit({ type: "userRequest", text: "no, put it back" }, "api");
+    await h.loop.settle();
+    expect(h.brain.calls[3]?.song?.history).toEqual({ undo: 0, redo: 1, last: null });
+    // The second redo has nothing to do: a sentence, not a failed set.
+    expect(h.events.ofType("action.applied").slice(-2).map((e) => [e.ok, e.detail])).toEqual([
+      [true, "redid resting bass-p in 2"],
+      [true, "nothing to redo"],
+    ]);
+    expect(bassIn()).toEqual([0, 2, 3]);
+    expect(h.loop.phase()).toBe("idle");
+
+    h.loop.submit({ type: "userRequest", text: "undo twice" }, "api");
+    await h.loop.settle();
+    expect(h.events.ofType("action.applied").slice(-2).map((e) => e.detail)).toEqual(["undid resting bass-p in 2", "nothing to undo"]);
+    expect(h.loop.phase()).toBe("idle");
+    expect(h.store.getActivity()).toBeNull();
+  });
+
   test("a compose the loop runs is one cancellable activity, gone by the end of the turn", async () => {
     const h = await songHarness([{ message: "Writing you something dusty.", actions: [{ type: "composeSong", text: "something dusty and funky" }] }]);
     const seen: (Activity | null)[] = [];

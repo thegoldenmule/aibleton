@@ -1,4 +1,4 @@
-import { applyMateEvent, emptyState, type Activity, type AdapterStatus, type CommandSummary, type FoldOptions, type MateEvent, type Phase, type DawState, type Song, type StateResponse, type TranscriptEntry, type TranscriptField } from "@aibleton/protocol";
+import { applyMateEvent, emptyState, type Activity, type AdapterStatus, type CommandSummary, type FoldOptions, type MateEvent, type Phase, type DawState, type Song, type SongHistory, type StateResponse, type TranscriptEntry, type TranscriptField } from "@aibleton/protocol";
 import { EventBus } from "./events.ts";
 import { newId, summarize, type Command } from "./commands.ts";
 
@@ -135,6 +135,14 @@ export class StateStore {
   }
   setSong(song: Song | null): void {
     this.apply({ type: "song.changed", song });
+  }
+
+  /** The active song's undo stack, as `SongService` last announced it; null before it has, or with no song. */
+  getSongHistory(): SongHistory | null {
+    return this.state.songHistory;
+  }
+  setSongHistory(history: SongHistory): void {
+    this.apply({ type: "song.history", history });
   }
 
   recordCommand(cmd: Command): void {

@@ -10,6 +10,7 @@ import { StateStore } from "./core/state.ts";
 import { createBandLibrary } from "./core/bands.ts";
 import { createBanLibrary } from "./core/bans.ts";
 import { RecipeBook, createRecipeLibrary } from "./core/recipes.ts";
+import { SongHistoryStore } from "./core/song-history.ts";
 import { SongStore } from "./core/songs.ts";
 import { createTemplateLibrary } from "./core/templates.ts";
 import { SessionManager, SessionStore } from "./core/sessions.ts";
@@ -174,6 +175,8 @@ async function main(): Promise<void> {
   // One implementation of every song operation, shared by the REST routes and the loop.
   const songService = new SongService({
     songs,
+    // Under the songs directory: `SongStore.list` reads only `*.json`, so the subdirectory is invisible to it.
+    history: new SongHistoryStore({ dir: join(config.songsDir, "history"), log: createLogger("history") }),
     templates,
     bands,
     briefer: brieferResult.briefer,
@@ -187,6 +190,9 @@ async function main(): Promise<void> {
     log: createLogger("songs"),
     now: () => clock.now(),
   });
+  // The replay emitted nothing, so the restored song's undo stack is announced here, once; from
+  // here on the service announces it itself whenever the active song changes.
+  await songService.announceHistory();
 
   const intelligence = createIntelligence({
     clock,

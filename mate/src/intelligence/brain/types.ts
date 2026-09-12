@@ -47,6 +47,12 @@ export type Action =
   | { type: "removePart"; partId: string }
   | { type: "arrangeSong" }
   /**
+   * The undo stack, one step per call, the same move as the app's ↶/↷ buttons. An empty stack
+   * answers with a sentence rather than failing the set: "nothing to undo" is an answer.
+   */
+  | { type: "undoSong" }
+  | { type: "redoSong" }
+  /**
    * The libraries a future song is written from. Neither carries an id: the record is minted when
    * the action is applied, saved there and then, and named back in the result. Unlike the song
    * edits there is no active object to require — generating only ever adds.

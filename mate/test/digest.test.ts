@@ -88,13 +88,34 @@ describe("songDigest", () => {
     expect(d.counts.resolved).toBe(0);
   });
 
+  test("carries the undo stack as counts and the next label, and ignores another song's stack", async () => {
+    const song = await fixtureSong();
+    expect(songDigest(song).history).toEqual({ undo: 0, redo: 0, last: null });
+    expect(songDigest(song, null).history).toEqual({ undo: 0, redo: 0, last: null });
+
+    const history = {
+      songId: song.id,
+      undo: [
+        { at: 1, label: "resting bass-p in 2" },
+        { at: 2, label: "choosing a sound for bass-p:a" },
+      ],
+      redo: [{ at: 3, label: "dropping guitar-strat" }],
+    };
+    expect(songDigest(song, history).history).toEqual({ undo: 2, redo: 1, last: "choosing a sound for bass-p:a" });
+    // A stack announced for a different song says nothing about this one.
+    expect(songDigest(song, { ...history, songId: "someone-else" }).history).toEqual({ undo: 0, redo: 0, last: null });
+    // Counts and one label, never the snapshots: the digest must not grow by twenty songs.
+    expect(JSON.stringify(songDigest(song, history))).not.toContain("resting bass-p in 2");
+  });
+
   /**
    * The whole point: a `Song` is tens of KB, mostly `slot.candidates`, against
    * a ~2k-token prompt. If this ever fails someone put a payload back in.
    */
   test("stays small next to the song it describes", async () => {
     const song = await resolved();
-    expect(JSON.stringify(songDigest(song)).length).toBeLessThan(6000);
-    expect(JSON.stringify(songDigest(song)).length * 5).toBeLessThan(JSON.stringify(song).length);
+    const history = { songId: song.id, undo: Array.from({ length: 20 }, (_, i) => ({ at: i, label: `choosing a sound for ${song.plan.slots[0]!.id}` })), redo: [] };
+    expect(JSON.stringify(songDigest(song, history)).length).toBeLessThan(6000);
+    expect(JSON.stringify(songDigest(song, history)).length * 5).toBeLessThan(JSON.stringify(song).length);
   });
 });

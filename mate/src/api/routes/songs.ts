@@ -10,8 +10,10 @@ import {
   type DeleteSongResponse,
   type DownloadSongResponse,
   type ResolveSongResponse,
+  type SongHistoryResponse,
   type SongListResponse,
   type SongResponse,
+  type UndoSongResponse,
 } from "@aibleton/protocol";
 import { isValidSongId } from "../../core/songs.ts";
 import type { Logger } from "../../log.ts";
@@ -21,7 +23,7 @@ import { downloadPlan } from "../../songwriting/download.ts";
 import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError } from "../../songwriting/edit.ts";
 import { EmptyLibraryError } from "../../songwriting/pick.ts";
 import { BannedPackError, NotACandidateError, SlotNotFoundError } from "../../songwriting/resolve.ts";
-import type { SongService } from "../../songwriting/service.ts";
+import { NothingToRedoError, NothingToUndoError, type SongService } from "../../songwriting/service.ts";
 
 /**
  * The drummer's clicks. Every song operation lives in `SongService`; this file
@@ -232,6 +234,44 @@ export function songRoutes(deps: SongRouteDeps): Hono {
       if (err instanceof PartNotFoundError || err instanceof OccurrenceNotFoundError) return c.json({ error: err.message }, 404);
       throw err;
     }
+  });
+
+  /**
+   * The undo stack. One step per call, whoever made the step; an empty stack
+   * is a 409 rather than an empty 200, so the button knows it did nothing.
+   */
+  r.post("/songs/:id/undo", async (c) => {
+    const loaded = await load(c);
+    if ("error" in loaded) return loaded.error;
+    try {
+      const out = await deps.songs.undo(loaded.song);
+      const body: UndoSongResponse = { song: out.song, label: out.label };
+      return c.json(body);
+    } catch (err) {
+      if (err instanceof NothingToUndoError) return c.json({ error: err.message }, 409);
+      throw err;
+    }
+  });
+
+  r.post("/songs/:id/redo", async (c) => {
+    const loaded = await load(c);
+    if ("error" in loaded) return loaded.error;
+    try {
+      const out = await deps.songs.redo(loaded.song);
+      const body: UndoSongResponse = { song: out.song, label: out.label };
+      return c.json(body);
+    } catch (err) {
+      if (err instanceof NothingToRedoError) return c.json({ error: err.message }, 409);
+      throw err;
+    }
+  });
+
+  /** Labels and times only; the snapshots stay in mate. The same shape the `song.history` event carries. */
+  r.get("/songs/:id/history", async (c) => {
+    const loaded = await load(c);
+    if ("error" in loaded) return loaded.error;
+    const body: SongHistoryResponse = { history: await deps.songs.history(loaded.song.id) };
+    return c.json(body);
   });
 
   r.delete("/songs/:id", async (c) => {

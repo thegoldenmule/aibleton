@@ -34,12 +34,13 @@ import {
   type ExternalCommand,
   type RecipeEvent,
   type Song,
+  type SongHistory,
   type StateResponse,
   type Template,
   type TemplateEvent,
 } from "@aibleton/protocol";
 import { getState, mateUrl, postCommand } from "./mate";
-import { addPart as addPartRequest, arrangeSong, clearActiveSong, downloadSong, pickSlot, removePart as removePartRequest, resolveSong, setPlacement } from "./songs";
+import { addPart as addPartRequest, arrangeSong, clearActiveSong, downloadSong, pickSlot, redoSong, removePart as removePartRequest, resolveSong, setPlacement, undoSong } from "./songs";
 
 export type Connection = "connecting" | "open" | "error";
 
@@ -73,6 +74,12 @@ export interface MateView {
   queued: CommandSummary[];
   /** Where the current download stands, from mate's progress events; null when none is running. */
   downloadProgress: DownloadProgress | null;
+  /**
+   * The active song's undo and redo stacks, labels only, as mate last announced them; null with
+   * no song or before the first announcement. Server-owned like `activity`: a step the bandmate
+   * took, or another tab did, shows up here the same as one this tab made.
+   */
+  songHistory: SongHistory | null;
   /**
    * The band library, its own aggregate folded off this same stream. `null` until the
    * opening `bands.snapshot` frame lands, so a page can say "loading…" rather than "0 saved".
@@ -126,6 +133,10 @@ export interface MateView {
   setPlaying: (songId: string, partId: string, occurrence: number, plays: boolean) => Promise<void>;
   /** Reconciles Live with what the song has on disk: adds what is missing, removes mate's own leftovers. Safe to repeat. */
   buildInLive: (songId: string) => Promise<void>;
+  /** Takes back the last recorded step on the song, whoever made it. Rejects on an empty stack (a 409). */
+  undo: (songId: string) => Promise<void>;
+  /** Puts back the last step undone; any new step since has cleared it. */
+  redo: (songId: string) => Promise<void>;
 }
 
 /**
@@ -428,6 +439,34 @@ export function useMateState(): MateView {
     [replaceSong],
   );
 
+  const undo = useCallback(
+    async (songId: string) => {
+      try {
+        // What was taken back is in the response and, as the step it was, in the transcript is not:
+        // undo is a gesture, not a conversation. The stack itself arrives as `song.history`.
+        replaceSong((await undoSong(songId)).song);
+        setLastError(null);
+      } catch (err) {
+        setLastError(err instanceof Error ? err.message : String(err));
+        throw err;
+      }
+    },
+    [replaceSong],
+  );
+
+  const redo = useCallback(
+    async (songId: string) => {
+      try {
+        replaceSong((await redoSong(songId)).song);
+        setLastError(null);
+      } catch (err) {
+        setLastError(err instanceof Error ? err.message : String(err));
+        throw err;
+      }
+    },
+    [replaceSong],
+  );
+
   return {
     state,
     connection,
@@ -435,6 +474,7 @@ export function useMateState(): MateView {
     activity: state?.activity ?? null,
     queued: state?.queued ?? [],
     downloadProgress,
+    songHistory: state?.songHistory ?? null,
     bands,
     templates,
     recipes,
@@ -456,5 +496,7 @@ export function useMateState(): MateView {
     removePart,
     setPlaying,
     buildInLive,
+    undo,
+    redo,
   };
 }

@@ -18,7 +18,7 @@ export function contextFromState(state: StateResponse): Extract<CommandBody, { t
     type: "contextRestored",
     goal: state.goal,
     userText: lastRequest?.text ?? null,
-    song: state.song ? songDigest(state.song) : null,
+    song: state.song ? songDigest(state.song, state.songHistory) : null,
   };
 }
 
@@ -76,6 +76,9 @@ export class AgentLoop implements Intelligence {
     // goes through the store, so this is the one place that keeps the brain's picture current.
     this.unsubscribeSong = this.deps.store.events.subscribe((event) => {
       if (event.type === "song.changed") this.postSongDigest(event.song);
+      // The stack moved under the same song: the picture is re-posted so the brain knows what undo
+      // would take back. Also a digest, so also not a trigger and not recorded.
+      if (event.type === "song.history") this.postSongDigest(this.deps.store.getSong());
     });
     // Whatever the store already holds is still true: a song activated before the loop started, and
     // a goal and a request restored from a saved session. Without this the brain would think there
@@ -167,7 +170,9 @@ export class AgentLoop implements Intelligence {
 
   /** `songDigest` is pure — no I/O leaks into the loop, only the shape of the plan. */
   private postSongDigest(song: Song | null): void {
-    this.deps.mailbox.enqueue(envelope({ type: "songChanged", digest: song ? songDigest(song) : null }, "loop", this.deps.clock.now()));
+    // The store has already folded the event this answers, so its history is the current one.
+    const digest = song ? songDigest(song, this.deps.store.getSongHistory()) : null;
+    this.deps.mailbox.enqueue(envelope({ type: "songChanged", digest }, "loop", this.deps.clock.now()));
   }
 
   private record(cmd: Command): void {

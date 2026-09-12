@@ -9,9 +9,11 @@ import {
   ArrangeSongResponseSchema,
   DownloadSongResponseSchema,
   ResolveSongResponseSchema,
+  SongHistoryResponseSchema,
   SongListResponseSchema,
   SongResponseSchema,
   StateResponseSchema,
+  UndoSongResponseSchema,
   dawStatus,
   pendingDownloadUuids,
 } from "@aibleton/protocol";
@@ -19,6 +21,7 @@ import type { Activity, MateEvent, Song } from "@aibleton/protocol";
 import { createApp } from "../src/api/server.ts";
 import { ManualClock } from "../src/core/clock.ts";
 import { EventBus } from "../src/core/events.ts";
+import { SongHistoryStore } from "../src/core/song-history.ts";
 import { SongStore } from "../src/core/songs.ts";
 import { StateStore } from "../src/core/state.ts";
 import { loadConfig } from "../src/config.ts";
@@ -74,8 +77,10 @@ async function build(
     await bands.save(fixtureBand());
   }
   const config = loadConfig({ MATE_DOWNLOADS_DIR: join(dir, "downloads") });
+  const history = new SongHistoryStore({ dir: join(dir, "songs", "history"), log: silentLogger });
   const service = new SongService({
     songs,
+    history,
     templates,
     bands,
     briefer,
@@ -101,7 +106,7 @@ async function build(
     startedAt: 0,
     now: () => clock.now(),
   });
-  return { app, service, store, events, songs, templates, bands, briefer, writer, recipes, clock, splice, ableton, downloadsDir: config.downloadsDir };
+  return { app, service, store, events, songs, history, templates, bands, briefer, writer, recipes, clock, splice, ableton, downloadsDir: config.downloadsDir };
 }
 
 type App = Awaited<ReturnType<typeof build>>["app"];
@@ -615,6 +620,47 @@ describe("activity", () => {
     const state = StateResponseSchema.parse(await (await h.app.request("/state")).json());
     expect(state.activity).toBeNull();
     expect(state.queued).toEqual([]);
+  });
+});
+
+describe("POST /songs/:id/undo, /redo and GET /songs/:id/history", () => {
+  test("undo and redo answer with the song and the step's label, 409 with nothing to do, 404 for no song; the stack rides the state and the stream", async () => {
+    const h = await build();
+    const song = SongResponseSchema.parse(await (await post(h.app, "/songs/compose", { text: "funk" })).json()).song;
+    // A compose is not a step, so there is nothing to take back yet.
+    expect((await post(h.app, `/songs/${song.id}/undo`)).status).toBe(409);
+    expect((await post(h.app, `/songs/${song.id}/redo`)).status).toBe(409);
+    expect((await post(h.app, "/songs/nope/undo")).status).toBe(404);
+    expect((await post(h.app, "/songs/nope/redo")).status).toBe(404);
+    expect((await h.app.request("/songs/nope/history")).status).toBe(404);
+
+    const rested = SongResponseSchema.parse(
+      await (
+        await h.app.request(`/songs/${song.id}/placements`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ partId: "drums-kit", occurrence: 0, plays: false }),
+        })
+      ).json(),
+    ).song;
+    const { history } = SongHistoryResponseSchema.parse(await (await h.app.request(`/songs/${song.id}/history`)).json());
+    expect(history).toEqual({ songId: song.id, undo: [{ at: 1_000, label: "resting drums-kit in 1" }], redo: [] });
+    // The same picture in GET /state and on the wire, because the fold is shared.
+    expect(StateResponseSchema.parse(await (await h.app.request("/state")).json()).songHistory).toEqual(history);
+    expect(h.events.ofType("song.history").at(-1)?.history).toEqual(history);
+
+    const undone = UndoSongResponseSchema.parse(await (await post(h.app, `/songs/${song.id}/undo`)).json());
+    expect(undone.label).toBe("resting drums-kit in 1");
+    expect(undone.song.plan.placements).toEqual(song.plan.placements);
+    expect(await h.songs.get(song.id)).toEqual(undone.song);
+    expect(h.store.getSong()).toEqual(undone.song);
+    expect(h.store.getSongHistory()).toEqual({ songId: song.id, undo: [], redo: [{ at: 1_000, label: "resting drums-kit in 1" }] });
+
+    const redone = UndoSongResponseSchema.parse(await (await post(h.app, `/songs/${song.id}/redo`)).json());
+    expect(redone.label).toBe("resting drums-kit in 1");
+    expect(redone.song).toEqual(rested);
+    expect((await post(h.app, `/songs/${song.id}/redo`)).status).toBe(409);
+    expect(h.store.getActivity()).toBeNull();
   });
 });
 

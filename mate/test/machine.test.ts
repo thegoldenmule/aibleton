@@ -373,6 +373,8 @@ describe("actionTrack", () => {
       [{ type: "addPart", role: "keys", name: "Rhodes", occurrences: [1, 3] }, undefined],
       [{ type: "removePart", partId: "bass-p" }, undefined],
       [{ type: "arrangeSong" }, undefined],
+      [{ type: "undoSong" }, undefined],
+      [{ type: "redoSong" }, undefined],
       // The library generates never go near the set at all, so there is no track to judge.
       [{ type: "generateBand", genre: "funk" }, undefined],
       [{ type: "generateTemplate", count: 4 }, undefined],
@@ -395,6 +397,7 @@ function digest(over: Partial<SongDigest> = {}): SongDigest {
     tracks: [],
     slots: [],
     counts: { sections: 2, tracks: 3, slots: 3, resolved: 0, picked: 0, downloaded: 0 },
+    history: { undo: 0, redo: 0, last: null },
     ...over,
   };
 }
