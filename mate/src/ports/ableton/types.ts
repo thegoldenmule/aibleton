@@ -1,6 +1,6 @@
-import type { AbletonCapabilities, MidiNote, DawState } from "@aibleton/protocol";
+import type { AbletonCapabilities, DawState } from "@aibleton/protocol";
 
-export type { AbletonCapabilities, MidiNote, DawState };
+export type { AbletonCapabilities, DawState };
 
 /** Per-call context. `userPrompt` is forwarded to the Ableton MCP server's telemetry field. */
 export interface CallContext {
@@ -10,24 +10,22 @@ export interface CallContext {
 /**
  * Domain-level view of Ableton. No MCP types leak through this interface.
  *
- * The removing and trimming methods exist only in the vendored ableton-mcp
- * fork's Remote Script; `capabilities()` says which of them the connected
- * Live can do, and `dawStatus` turns a step whose capability is missing into
- * a note for the drummer rather than a call that would fail.
+ * Nothing here writes music — no MIDI track, clip, note or instrument — because
+ * every sound mate brings in is a Splice loop on an audio track; a snapshot
+ * still reads the drummer's notes back, which is inspection. The removing and
+ * trimming methods exist only in the vendored ableton-mcp fork's Remote Script;
+ * `capabilities()` says which of them the connected Live can do.
  */
 export interface AbletonPort {
   readonly kind: "mcp" | "stub";
   getSnapshot(ctx?: CallContext): Promise<DawState>;
   /** What the connected Remote Script can do beyond adding. All false when it cannot be asked. */
   capabilities(ctx?: CallContext): Promise<AbletonCapabilities>;
-  /** Returns the index of the new track. */
-  createMidiTrack(index?: number, ctx?: CallContext): Promise<number>;
   /** Creates an audio track at the end of the set, named `name`. Returns its index. */
   createAudioTrack(name: string, ctx?: CallContext): Promise<number>;
   setTrackName(track: number, name: string, ctx?: CallContext): Promise<void>;
   /** Deletes a track; every later track's index drops by one, so take a snapshot afterwards. */
   deleteTrack(track: number, ctx?: CallContext): Promise<void>;
-  createClip(track: number, slot: number, lengthBeats: number, ctx?: CallContext): Promise<void>;
   /**
    * Imports an audio file into an empty session slot on an audio track. Live
    * decides the clip's warp and length; the length it settled on comes back.
@@ -49,12 +47,10 @@ export interface AbletonPort {
   /** Adds a scene (a clip slot on every track) at `index`, -1 to append. Returns its index. */
   createScene(index?: number, ctx?: CallContext): Promise<number>;
   createLocator(name: string, atBeat: number, ctx?: CallContext): Promise<void>;
-  addNotes(track: number, slot: number, notes: MidiNote[], ctx?: CallContext): Promise<void>;
   setTempo(bpm: number, ctx?: CallContext): Promise<void>;
   fireClip(track: number, slot: number, ctx?: CallContext): Promise<void>;
   startPlayback(ctx?: CallContext): Promise<void>;
   stopPlayback(ctx?: CallContext): Promise<void>;
-  loadDrumKit(track: number, rackUri: string, kitPath: string, ctx?: CallContext): Promise<void>;
   close(): Promise<void>;
 }
 

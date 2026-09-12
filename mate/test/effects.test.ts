@@ -130,6 +130,57 @@ describe("EffectRunner.applyActions", () => {
 });
 
 
+describe("EffectRunner: the Live removals", () => {
+  const removals: Action[] = [
+    { type: "deleteClip", track: 5, slot: 2 },
+    { type: "deleteArrangementClip", track: 5, atBeat: 32 },
+    { type: "trimArrangementClip", track: 5, atBeat: 32, endBeat: 40 },
+    { type: "deleteTrack", track: 5 },
+  ];
+
+  test("each one reaches the port with the address it carries, and says what it did", async () => {
+    const h = harness();
+    h.runner.run([{ type: "applyActions", requestId: "r1", actions: removals, userPrompt: "tidy up" }]);
+    await h.runner.settle();
+
+    const port = h.ableton.calls.filter((c) => c.method !== "capabilities");
+    expect(port.map((c) => [c.method, ...c.args])).toEqual([
+      ["deleteClip", 5, 2],
+      ["deleteArrangementClip", 5, 32],
+      ["trimArrangementClip", 5, 32, 40],
+      ["deleteTrack", 5],
+    ]);
+    expect(port.every((c) => c.ctx?.userPrompt === "tidy up")).toBe(true);
+    const done = h.mailbox.peekAll()[0];
+    if (done?.type !== "actionsDone") throw new Error("expected actionsDone");
+    expect(done.results.map((r) => r.ok)).toEqual([true, true, true, true]);
+    expect(done.results.map((r) => r.detail)).toEqual([
+      "cleared slot 2 on track 5",
+      "deleted 1 clip at beat 32 on track 5",
+      "the clip at beat 32 on track 5 now ends at beat 40",
+      "deleted track 5; every later track moved down one",
+    ]);
+  });
+
+  test("without the fork's Remote Script the three it adds answer with a sentence, touch nothing, and do not fail the set", async () => {
+    const h = harness();
+    h.ableton.caps = { deleteTrack: false, deleteArrangementClip: false, trimArrangementClip: false, createScene: false };
+    h.runner.run([{ type: "applyActions", requestId: "r1", actions: removals }]);
+    await h.runner.settle();
+
+    // The session-slot delete is the stock server's and still runs; the other three never reach the port.
+    expect(h.ableton.calls.filter((c) => c.method !== "capabilities").map((c) => c.method)).toEqual(["deleteClip"]);
+    const done = h.mailbox.peekAll()[0];
+    if (done?.type !== "actionsDone") throw new Error("expected actionsDone, not a failed set");
+    expect(done.results.map((r) => r.ok)).toEqual([true, true, true, true]);
+    for (const r of done.results.slice(1)) {
+      expect(r.detail).toMatch(/^Live's remote script cannot (delete an arrangement clip|trim an arrangement clip|delete a track) \(install the 1\.8\.0 script/);
+      expect(r.detail).toContain("nothing was changed");
+    }
+    expect(done.results[3]?.detail).toContain("delete_track");
+  });
+});
+
 /** The same runner with the two libraries and a recipe book wired in, on temp directories. */
 function libraryHarness() {
   const base = harness();

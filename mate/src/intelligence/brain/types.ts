@@ -7,12 +7,25 @@ import type { SongDigest } from "../../songwriting/digest.ts";
  *
  * Nothing here writes music. Mate never makes a MIDI track, a clip, a note or loads an instrument:
  * every sound it brings in is a Splice loop placed by the song plan, so the Live actions are the
- * transport, the tempo and firing clips on tracks mate built — and a part the drummer wants to play
- * along with is `addPart`, never a track made by hand.
+ * transport, the tempo, firing clips on tracks mate built and removing what it built — and a part
+ * the drummer wants to play along with is `addPart`, never a track made by hand.
  */
 export type Action =
   | { type: "setTempo"; bpm: number }
   | { type: "fireClip"; track: number; slot: number }
+  /**
+   * Removing in Live, always on a track mate built. `deleteClip` clears a session slot; the two
+   * arrangement ones address a copy by its start beat, because Live gives arrangement clips no id;
+   * `deleteTrack` is Live-side only — dropping a part from the song is `removePart`, which retires
+   * the part's track so the next arrange deletes it. Every one carries a track index, which is what
+   * lets `guardDecision` keep them all off the drummer's tracks. The three the stock server cannot
+   * do are checked against `AbletonPort.capabilities()` when applied and answer with a sentence,
+   * not a throw, when the fork's Remote Script is not installed.
+   */
+  | { type: "deleteClip"; track: number; slot: number }
+  | { type: "deleteArrangementClip"; track: number; atBeat: number }
+  | { type: "trimArrangementClip"; track: number; atBeat: number; endBeat: number }
+  | { type: "deleteTrack"; track: number }
   | { type: "startPlayback" }
   | { type: "stopPlayback" }
   | { type: "splicePromptToStack"; prompt: string; bpm: number }

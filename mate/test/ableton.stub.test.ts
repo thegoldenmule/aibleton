@@ -17,21 +17,19 @@ describe("InMemoryAbletonAdapter", () => {
 
   test("mutations are reflected in the snapshot and recorded", async () => {
     let t = 10;
-    const a = new InMemoryAbletonAdapter({ now: () => t++ });
+    const a = new InMemoryAbletonAdapter({ now: () => t++, clipBeats: () => 8 });
     await a.setTempo(96, { userPrompt: "slower please" });
-    await a.createClip(0, 2, 8);
-    await a.addNotes(0, 2, [{ pitch: 38, startTime: 1, duration: 0.5, velocity: 90, mute: false }]);
-    await a.fireClip(0, 2);
-    const idx = await a.createMidiTrack();
+    await a.createAudioClip(2, 2, "/x/loop.wav");
+    await a.fireClip(2, 2);
+    const idx = await a.createAudioTrack("Bass [mate]");
     const s = await a.getSnapshot();
     expect(s.transport.tempo).toBe(96);
     expect(s.transport.isPlaying).toBe(true);
-    expect(s.tracks[0]!.clipSlots[2]!.clip?.length).toBe(8);
-    expect(s.tracks[0]!.clipSlots[2]!.clip?.notes).toHaveLength(1);
-    expect(s.tracks[0]!.clipSlots[2]!.clip?.isPlaying).toBe(true);
+    expect(s.tracks[2]!.clipSlots[2]!.clip?.length).toBe(8);
+    expect(s.tracks[2]!.clipSlots[2]!.clip?.isPlaying).toBe(true);
     expect(idx).toBe(4);
     expect(s.tracks).toHaveLength(5);
-    expect(s.tracks[4]!.kind).toBe("midi");
+    expect(s.tracks[4]!.kind).toBe("audio");
     expect(s.capturedAt).toBeGreaterThan(10);
     expect(a.calls[0]).toEqual({ method: "setTempo", args: [96], ctx: { userPrompt: "slower please" } });
     await a.stopPlayback();
@@ -40,10 +38,16 @@ describe("InMemoryAbletonAdapter", () => {
 
   test("rejects invalid targets", async () => {
     const a = new InMemoryAbletonAdapter();
-    await expect(a.createClip(9, 0, 4)).rejects.toThrow(/no track/);
-    await expect(a.createClip(0, 99, 4)).rejects.toThrow(/no clip slot/);
-    await expect(a.createClip(2, 0, 4)).rejects.toThrow(/not a MIDI/);
-    await expect(a.addNotes(0, 0, [])).rejects.toThrow(/has no clip/);
+    await expect(a.createAudioClip(9, 0, "/x/a.wav")).rejects.toThrow(/no track/);
+    await expect(a.createAudioClip(2, 99, "/x/a.wav")).rejects.toThrow(/no clip slot/);
+    await expect(a.fireClip(2, 0)).rejects.toThrow(/has no clip/);
+    await expect(a.setClipName(2, 0, "x")).rejects.toThrow(/has no clip/);
+  });
+
+  test("the port writes no music: nothing on it makes a MIDI track, a clip from nothing, notes or an instrument", () => {
+    // Stripped with the brain tools of the same names. Reading the drummer's notes back in a snapshot stays.
+    const a = new InMemoryAbletonAdapter() as unknown as Record<string, unknown>;
+    for (const m of ["createMidiTrack", "createClip", "addNotes", "loadDrumKit"]) expect(a[m]).toBeUndefined();
   });
 
   test("createAbletonPort('stub') returns the stub", async () => {

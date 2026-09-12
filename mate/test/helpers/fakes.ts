@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { ALL_CAPABILITIES } from "@aibleton/protocol";
-import type { AbletonCapabilities, MidiNote, DawState } from "@aibleton/protocol";
+import type { AbletonCapabilities, DawState } from "@aibleton/protocol";
 import type { AbletonPort, CallContext } from "../../src/ports/ableton/types.ts";
 import type { DownloadResult, SearchOptions, Sound, SplicePort, Stack } from "../../src/ports/splice/types.ts";
 
@@ -46,10 +46,6 @@ export class FakeAbleton implements AbletonPort {
     this.rec("capabilities", [], ctx);
     return { ...this.caps };
   }
-  async createMidiTrack(index?: number, ctx?: CallContext): Promise<number> {
-    this.rec("createMidiTrack", [index], ctx);
-    return this.session.tracks.length;
-  }
   async deleteTrack(track: number, ctx?: CallContext) {
     this.rec("deleteTrack", [track], ctx);
   }
@@ -72,9 +68,6 @@ export class FakeAbleton implements AbletonPort {
   async setTrackName(track: number, name: string, ctx?: CallContext) {
     this.rec("setTrackName", [track, name], ctx);
   }
-  async createClip(track: number, slot: number, lengthBeats: number, ctx?: CallContext) {
-    this.rec("createClip", [track, slot, lengthBeats], ctx);
-  }
   async createAudioClip(track: number, slot: number, path: string, ctx?: CallContext) {
     this.rec("createAudioClip", [track, slot, path], ctx);
     return { lengthBeats: 16 };
@@ -91,9 +84,6 @@ export class FakeAbleton implements AbletonPort {
   async createLocator(name: string, atBeat: number, ctx?: CallContext) {
     this.rec("createLocator", [name, atBeat], ctx);
   }
-  async addNotes(track: number, slot: number, notes: MidiNote[], ctx?: CallContext) {
-    this.rec("addNotes", [track, slot, notes], ctx);
-  }
   async setTempo(bpm: number, ctx?: CallContext) {
     this.rec("setTempo", [bpm], ctx);
     this.session = { ...this.session, transport: { ...this.session.transport, tempo: bpm } };
@@ -106,9 +96,6 @@ export class FakeAbleton implements AbletonPort {
   }
   async stopPlayback(ctx?: CallContext) {
     this.rec("stopPlayback", [], ctx);
-  }
-  async loadDrumKit(track: number, rackUri: string, kitPath: string, ctx?: CallContext) {
-    this.rec("loadDrumKit", [track, rackUri, kitPath], ctx);
   }
   async close() {}
   callsOf(method: string): RecordedCall[] {

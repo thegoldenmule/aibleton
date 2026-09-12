@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { ALL_CAPABILITIES } from "@aibleton/protocol";
 import type { DawState, Track } from "@aibleton/protocol";
-import type { AbletonCapabilities, AbletonPort, CallContext, MidiNote } from "./types.ts";
+import type { AbletonCapabilities, AbletonPort, CallContext } from "./types.ts";
 
 const EPS = 1e-3;
 
@@ -90,16 +90,6 @@ export class InMemoryAbletonAdapter implements AbletonPort {
   async capabilities(ctx?: CallContext): Promise<AbletonCapabilities> {
     this.calls.push({ method: "capabilities", args: [], ctx });
     return { ...ALL_CAPABILITIES };
-  }
-
-  async createMidiTrack(index = -1, ctx?: CallContext): Promise<number> {
-    this.calls.push({ method: "createMidiTrack", args: [index], ctx });
-    const at = index < 0 || index > this.session.tracks.length ? this.session.tracks.length : index;
-    const slots = this.session.tracks[0]?.clipSlots.length ?? 8;
-    this.session.tracks.splice(at, 0, emptyTrack(at, `${at + 1}-MIDI`, "midi", slots));
-    this.session.tracks.forEach((t, i) => (t.index = i));
-    this.touch();
-    return at;
   }
 
   async createAudioTrack(name: string, ctx?: CallContext): Promise<number> {
@@ -218,23 +208,6 @@ export class InMemoryAbletonAdapter implements AbletonPort {
     this.touch();
   }
 
-  async createClip(track: number, slot: number, lengthBeats: number, ctx?: CallContext): Promise<void> {
-    this.calls.push({ method: "createClip", args: [track, slot, lengthBeats], ctx });
-    if (this.track(track).kind !== "midi") throw new Error(`track ${track} is not a MIDI track`);
-    const s = this.slot(track, slot);
-    if (s.clip) throw new Error(`slot ${slot} on track ${track} already has a clip`);
-    s.clip = { name: "", length: lengthBeats, isPlaying: false, notes: [] };
-    this.touch();
-  }
-
-  async addNotes(track: number, slot: number, notes: MidiNote[], ctx?: CallContext): Promise<void> {
-    this.calls.push({ method: "addNotes", args: [track, slot, notes], ctx });
-    const s = this.slot(track, slot);
-    if (!s.clip) throw new Error(`slot ${slot} on track ${track} has no clip`);
-    s.clip.notes = [...(s.clip.notes ?? []), ...notes.map((n) => ({ ...n }))];
-    this.touch();
-  }
-
   async setTempo(bpm: number, ctx?: CallContext): Promise<void> {
     this.calls.push({ method: "setTempo", args: [bpm], ctx });
     if (!(bpm > 0)) throw new Error(`invalid tempo ${bpm}`);
@@ -262,12 +235,6 @@ export class InMemoryAbletonAdapter implements AbletonPort {
     this.calls.push({ method: "stopPlayback", args: [], ctx });
     this.session.transport.isPlaying = false;
     for (const t of this.session.tracks) for (const s of t.clipSlots) if (s.clip) s.clip.isPlaying = false;
-    this.touch();
-  }
-
-  async loadDrumKit(track: number, rackUri: string, kitPath: string, ctx?: CallContext): Promise<void> {
-    this.calls.push({ method: "loadDrumKit", args: [track, rackUri, kitPath], ctx });
-    if (this.track(track).kind !== "midi") throw new Error(`track ${track} is not a MIDI track`);
     this.touch();
   }
 

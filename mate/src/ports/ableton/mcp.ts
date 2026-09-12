@@ -3,7 +3,7 @@ import type { DawState } from "@aibleton/protocol";
 import type { Logger } from "../../log.ts";
 import { McpConnection } from "../mcp/client.ts";
 import { parseSnapshotV2, parseToolJson, toDawState } from "./snapshot.schema.ts";
-import type { AbletonCapabilities, AbletonPort, CallContext, MidiNote } from "./types.ts";
+import type { AbletonCapabilities, AbletonPort, CallContext } from "./types.ts";
 
 export interface McpAbletonOptions {
   command: string;
@@ -107,17 +107,6 @@ export class McpAbletonAdapter implements AbletonPort {
     return toDawState(parseSnapshotV2(raw), this.now());
   }
 
-  async createMidiTrack(index = -1, ctx?: CallContext): Promise<number> {
-    const res = await this.call("create_midi_track", { index }, ctx);
-    const parsed = extractIndex(res);
-    if (parsed !== null) return parsed;
-    const snap = await this.getSnapshot(ctx);
-    const at = index < 0 || index >= snap.tracks.length ? snap.tracks.length - 1 : index;
-    const track = snap.tracks[at];
-    if (!track || track.kind !== "midi") throw new Error(`create_midi_track: no MIDI track at ${at} after creation`);
-    return track.index;
-  }
-
   async createAudioTrack(name: string, ctx?: CallContext): Promise<number> {
     // The reply is a sentence with the default name in it, so the index comes from a fresh snapshot.
     await this.callText("create_audio_track", { index: -1 }, ctx);
@@ -157,10 +146,6 @@ export class McpAbletonAdapter implements AbletonPort {
     return at;
   }
 
-  async createClip(track: number, slot: number, lengthBeats: number, ctx?: CallContext): Promise<void> {
-    await this.callText("create_clip", { track_index: track, clip_index: slot, length: lengthBeats }, ctx);
-  }
-
   async createAudioClip(track: number, slot: number, path: string, ctx?: CallContext): Promise<{ lengthBeats: number }> {
     const text = await this.callText("create_audio_clip", { track_index: track, clip_index: slot, path }, ctx, IMPORT_TIMEOUT_MS);
     // "Created audio clip 'x' at track 4, slot 0 (length 16.0 beats)"
@@ -188,24 +173,6 @@ export class McpAbletonAdapter implements AbletonPort {
     await this.callText("create_locator", { name, time: atBeat }, ctx);
   }
 
-  async addNotes(track: number, slot: number, notes: MidiNote[], ctx?: CallContext): Promise<void> {
-    await this.callText(
-      "add_notes_to_clip",
-      {
-        track_index: track,
-        clip_index: slot,
-        notes: notes.map((n) => ({
-          pitch: n.pitch,
-          start_time: n.startTime,
-          duration: n.duration,
-          velocity: n.velocity,
-          mute: n.mute ?? false,
-        })),
-      },
-      ctx,
-    );
-  }
-
   async setTempo(bpm: number, ctx?: CallContext): Promise<void> {
     await this.callText("set_tempo", { tempo: bpm }, ctx);
   }
@@ -222,17 +189,13 @@ export class McpAbletonAdapter implements AbletonPort {
     await this.callText("stop_playback", {}, ctx);
   }
 
-  async loadDrumKit(track: number, rackUri: string, kitPath: string, ctx?: CallContext): Promise<void> {
-    await this.callText("load_drum_kit", { track_index: track, rack_uri: rackUri, kit_path: kitPath }, ctx);
-  }
-
   async close(): Promise<void> {
     this.caps = null;
     await this.conn.close();
   }
 }
 
-/** Pull an index out of whatever create_midi_track / create_scene returned, if it is there. */
+/** Pull an index out of whatever create_scene returned, if it is there. */
 function extractIndex(res: unknown): number | null {
   if (typeof res === "number") return res;
   if (res && typeof res === "object") {

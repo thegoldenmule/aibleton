@@ -312,12 +312,17 @@ function stepObserving(state: Extract<MachineState, { kind: "observing" }>, cmd:
  * The track an action changes, if it names one. Track-less actions (tempo, transport) return
  * undefined. Every variant is spelled out and the default is `never`: a new Action that names a
  * track must be classified here or `guardDecision` would wave it through onto the drummer's own
- * tracks. `fireClip` is the only Live action left that carries one — mate writes no MIDI, so there
- * is no clip or note to place on a track, only clips already built for the song to launch.
+ * tracks. The Live actions that carry one are `fireClip` and the four removals — mate writes no
+ * MIDI, so there is no clip or note to place on a track, only clips already built for the song to
+ * launch, and clips, copies and retired tracks of its own to take away.
  */
 export function actionTrack(action: Action): number | undefined {
   switch (action.type) {
     case "fireClip":
+    case "deleteClip":
+    case "deleteArrangementClip":
+    case "trimArrangementClip":
+    case "deleteTrack":
       return action.track;
     case "setTempo":
     case "startPlayback":
@@ -381,6 +386,13 @@ export function guardDecision(decision: Decision, snapshot: DawState | undefined
   const refused: Action[] = [];
   const composeOverSong: Action[] = [];
   const editWithoutSong: Action[] = [];
+  // A `[mate]` track a part of the song still plays on is not the brain's to delete either: the
+  // next arrange would only build it again. Dropping the part is `removePart`, which retires the
+  // track so the arrange deletes it. Judged by name, the one identity Live exposes, through the
+  // digest's `liveName` — so a set with no snapshot, or no song, has nothing to refuse on here.
+  const inSong = new Map<string, string>();
+  for (const t of song?.tracks ?? []) if (t.liveName !== null) inSong.set(t.liveName, t.name);
+  const stillPlayed: { action: Action; trackName: string; part: string }[] = [];
   // Walked in the order the actions will be applied, not judged one at a time: a compose earlier in
   // the same set leaves a song to edit, and a clear leaves none. That is the whole point of the
   // service reading the active song when an action runs — "write me one and take the bass out of
@@ -404,14 +416,29 @@ export function guardDecision(decision: Decision, snapshot: DawState | undefined
       return true;
     }
     const track = actionTrack(a);
-    if (track === undefined || owned.has(track)) return true;
-    refused.push(a);
-    return false;
+    if (track === undefined) return true;
+    if (!owned.has(track)) {
+      refused.push(a);
+      return false;
+    }
+    if (a.type === "deleteTrack") {
+      const trackName = snapshot?.tracks[track]?.name;
+      const part = trackName === undefined ? undefined : inSong.get(trackName);
+      if (trackName !== undefined && part !== undefined) {
+        stillPlayed.push({ action: a, trackName, part });
+        return false;
+      }
+    }
+    return true;
   });
   const notes: string[] = [];
   if (refused.length > 0) {
     const named = refused.map((a) => `${a.type} on track ${actionTrack(a)}`).join(", ");
     notes.push(`I left ${refused.length === 1 ? "one thing" : `${refused.length} things`} alone (${named}): I only change the tracks I made, the ones ending in "[mate]".`);
+  }
+  if (stillPlayed.length > 0) {
+    const named = stillPlayed.map((s) => `${JSON.stringify(s.trackName)}, which ${s.part} still plays on`).join("; ");
+    notes.push(`I didn't delete ${named}: the next arrange would only build it again. To drop the part from the song, use remove_part and the track goes with it.`);
   }
   if (composeOverSong.length > 0) {
     notes.push(`We already have “${song!.name}” on the go, so I didn't start another one. Say the word and I'll put it away first.`);

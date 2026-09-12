@@ -34,12 +34,17 @@ export class InvalidPartError extends Error {
  * and its entry in the song's copy of the band. Remaining tracks keep their
  * order and are re-indexed. The brief is left as the model wrote it, so a
  * later `addPart` of the same player finds its notes still there. The Live
- * track it may have built stays in the set for the drummer to cut.
+ * track it built, if it had one, goes onto `plan.retiredTracks`: that list is
+ * the only thing that ever makes `dawStatus` delete a track, so the song says
+ * which tracks were its own rather than anything being inferred from the set.
  */
 export function removePart(song: Song, partId: string): Song {
-  if (!song.plan.tracks.some((t) => t.partId === partId)) throw new PartNotFoundError(partId);
+  const dropped = song.plan.tracks.find((t) => t.partId === partId);
+  if (!dropped) throw new PartNotFoundError(partId);
   if (song.plan.tracks.length === 1) throw new LastPartError();
   const keep = <T extends { partId: string }>(items: readonly T[]) => items.filter((item) => item.partId !== partId);
+  const { retiredTracks } = song.plan;
+  const retired = dropped.liveName !== null && !retiredTracks.includes(dropped.liveName) ? [...retiredTracks, dropped.liveName] : retiredTracks;
   return SongSchema.parse({
     ...song,
     band: { ...song.band, parts: song.band.parts.filter((p) => p.id !== partId) },
@@ -48,6 +53,7 @@ export function removePart(song: Song, partId: string): Song {
       tracks: keep(song.plan.tracks).map((track, index) => ({ ...track, index })),
       slots: keep(song.plan.slots),
       placements: keep(song.plan.placements),
+      retiredTracks: retired,
     },
   });
 }

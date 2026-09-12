@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { dawStatus } from "@aibleton/protocol";
+import type { Song } from "@aibleton/protocol";
 import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError, addPart, removePart, setPlacement } from "../src/songwriting/edit.ts";
+import { InMemoryAbletonAdapter } from "../src/ports/ableton/stub.ts";
 import { fixtureSong } from "./helpers/song.ts";
 
 describe("removePart", () => {
@@ -26,6 +29,49 @@ describe("removePart", () => {
     const one = removePart(removePart(song, "drums-kit"), "bass-p");
     expect(one.plan.tracks).toHaveLength(1);
     expect(() => removePart(one, "guitar-strat")).toThrow(LastPartError);
+  });
+
+  test("retires the part's Live track by name, once, and only when it had one", async () => {
+    const song = await fixtureSong();
+    // Never arranged: nothing to retire, and the list stays as it was.
+    expect(removePart(song, "drums-kit").plan.retiredTracks).toEqual([]);
+
+    const arranged: Song = {
+      ...song,
+      plan: {
+        ...song.plan,
+        tracks: song.plan.tracks.map((t) => (t.partId === "bass-p" ? { ...t, liveName: "p bass [mate]" } : t)),
+        retiredTracks: ["old keys [mate]"],
+      },
+    };
+    const out = removePart(arranged, "bass-p");
+    expect(out.plan.retiredTracks).toEqual(["old keys [mate]", "p bass [mate]"]);
+    // A name already on the list is not listed twice.
+    const again = removePart({ ...arranged, plan: { ...arranged.plan, retiredTracks: ["p bass [mate]"] } }, "bass-p");
+    expect(again.plan.retiredTracks).toEqual(["p bass [mate]"]);
+  });
+
+  test("a removed part's track is what the next arrange deletes, and nothing else in the set is", async () => {
+    // End to end through the pure halves: build the bass into a stub Live, drop the part, diff.
+    const live = new InMemoryAbletonAdapter({ clipBeats: () => 16 });
+    const bass = await live.createAudioTrack("p bass [mate]");
+    const other = await live.createAudioTrack("other song [mate]");
+    const song = await fixtureSong();
+    const arranged: Song = {
+      ...song,
+      plan: { ...song.plan, tracks: song.plan.tracks.map((t) => (t.partId === "bass-p" ? { ...t, liveName: "p bass [mate]" } : t)) },
+    };
+    const session = await live.getSnapshot();
+    expect(dawStatus(arranged, session).steps.filter((s) => s.type === "deleteTrack")).toEqual([]);
+
+    const dropped = removePart(arranged, "bass-p");
+    const st = dawStatus(dropped, session);
+    expect(st.steps.filter((s) => s.type === "deleteTrack")).toEqual([{ type: "deleteTrack", track: bass, name: "p bass [mate]" }]);
+    expect(st.tracks.find((t) => t.index === other)).toBeUndefined();
+    // `dawStatus` skips a retired name only while a plan track uses it, and the re-added part has none yet.
+    const back = addPart(dropped, { role: "bass", name: "p" });
+    expect(back.song.plan.tracks.at(-1)).toMatchObject({ partId: "bass-p", liveName: null });
+    expect(back.song.plan.retiredTracks).toEqual(["p bass [mate]"]);
   });
 });
 

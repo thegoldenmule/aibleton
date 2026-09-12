@@ -196,13 +196,35 @@ export class EffectRunner {
     const { ableton, splice } = this.deps;
     const ctx = userPrompt ? { userPrompt } : undefined;
     switch (action.type) {
-      // Live. Transport, tempo and firing clips on tracks mate built: nothing here writes music.
+      // Live. Transport, tempo, firing clips on tracks mate built and removing what it built:
+      // nothing here writes music. The three removals the stock server lacks are checked against
+      // the Remote Script's capabilities first and answer with a sentence rather than a throw — a
+      // throw is an `actionFailed`, which parks the machine in `error` and abandons the rest of the
+      // turn, and a missing script should cost the drummer an explanation, not the turn.
       case "setTempo":
         await ableton.setTempo(action.bpm, ctx);
         return `${action.bpm} bpm`;
       case "fireClip":
         await ableton.fireClip(action.track, action.slot, ctx);
         return;
+      case "deleteClip":
+        await ableton.deleteClip(action.track, action.slot, ctx);
+        return `cleared slot ${action.slot} on track ${action.track}`;
+      case "deleteArrangementClip": {
+        if (!(await ableton.capabilities(ctx)).deleteArrangementClip) return cannotInLive("delete an arrangement clip", "delete_arrangement_clip");
+        const { deleted } = await ableton.deleteArrangementClip(action.track, action.atBeat, undefined, ctx);
+        return `deleted ${deleted} clip${deleted === 1 ? "" : "s"} at beat ${action.atBeat} on track ${action.track}`;
+      }
+      case "trimArrangementClip": {
+        if (!(await ableton.capabilities(ctx)).trimArrangementClip) return cannotInLive("trim an arrangement clip", "set_arrangement_clip_end");
+        const { endBeat } = await ableton.trimArrangementClip(action.track, action.atBeat, action.endBeat, ctx);
+        return `the clip at beat ${action.atBeat} on track ${action.track} now ends at beat ${endBeat}`;
+      }
+      case "deleteTrack": {
+        if (!(await ableton.capabilities(ctx)).deleteTrack) return cannotInLive("delete a track", "delete_track");
+        await ableton.deleteTrack(action.track, ctx);
+        return `deleted track ${action.track}; every later track moved down one`;
+      }
       case "startPlayback":
         await ableton.startPlayback(ctx);
         return;
@@ -362,4 +384,9 @@ export class EffectRunner {
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** The detail for a Live removal the connected Remote Script cannot do: what, and what to install. */
+function cannotInLive(what: string, tool: string): string {
+  return `Live's remote script cannot ${what} (install the 1.8.0 script from ableton-mcp/, which adds ${tool}); nothing was changed`;
 }

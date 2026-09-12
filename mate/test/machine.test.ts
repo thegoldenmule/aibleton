@@ -353,8 +353,13 @@ describe("deferred requests", () => {
 describe("actionTrack", () => {
   test("classifies every action variant: track-carrying ones by track, the rest undefined", () => {
     const cases: [Action, number | undefined][] = [
-      // The one Live action left that names a track: mate writes no MIDI, so there is nothing else to put on one.
+      // The Live actions that name a track: mate writes no MIDI, so there is nothing to put on one, only
+      // clips of its own to launch and clips, copies and retired tracks of its own to take away.
       [{ type: "fireClip", track: 4, slot: 0 }, 4],
+      [{ type: "deleteClip", track: 4, slot: 0 }, 4],
+      [{ type: "deleteArrangementClip", track: 4, atBeat: 32 }, 4],
+      [{ type: "trimArrangementClip", track: 4, atBeat: 32, endBeat: 40 }, 4],
+      [{ type: "deleteTrack", track: 4 }, 4],
       [{ type: "setTempo", bpm: 100 }, undefined],
       [{ type: "startPlayback" }, undefined],
       [{ type: "stopPlayback" }, undefined],
@@ -595,6 +600,39 @@ describe("ownership guard", () => {
     expect(guardDecision(decision, undefined).actions.map((a) => a.type)).toEqual(["setTempo", "startPlayback"]);
     const clean = { message: "ok", actions: [{ type: "fireClip" as const, track: 1, slot: 0 }] };
     expect(guardDecision(clean, owned())).toBe(clean);
+  });
+
+  test("each Live removal is dropped on the drummer's track and passes on one mate built", () => {
+    const removals = [
+      { type: "deleteClip" as const, slot: 0 },
+      { type: "deleteArrangementClip" as const, atBeat: 32 },
+      { type: "trimArrangementClip" as const, atBeat: 32, endBeat: 40 },
+      { type: "deleteTrack" as const },
+    ];
+    for (const removal of removals) {
+      const onDrums = { ...removal, track: 0 } as Action;
+      const onMine = { ...removal, track: 1 } as Action;
+      const guarded = guardDecision({ message: "Tidying.", actions: [onDrums, onMine] }, owned());
+      expect(guarded.actions).toEqual([onMine]);
+      expect(guarded.message).toBe(`Tidying. I left one thing alone (${removal.type} on track 0): I only change the tracks I made, the ones ending in "[mate]".`);
+      // No snapshot: nothing is known to be owned, so both go.
+      expect(guardDecision({ message: "", actions: [onDrums, onMine] }, undefined).actions).toEqual([]);
+    }
+  });
+
+  test("a [mate] track a part of the song still plays on is not deleted either: that is remove_part's job", () => {
+    // The digest carries each plan track's liveName; "Bass [mate]" is what the bass plays on.
+    const song = digest({ tracks: [{ partId: "bass-p", name: "P-bass", role: "bass", brief: "", plays: "0-3", liveName: "Bass [mate]" }] });
+    const guarded = guardDecision({ message: "Gone.", actions: [{ type: "deleteTrack", track: 1 }, { type: "setTempo", bpm: 100 }] }, owned(), song);
+    expect(guarded.actions).toEqual([{ type: "setTempo", bpm: 100 }]);
+    expect(guarded.message).toBe('Gone. I didn\'t delete "Bass [mate]", which P-bass still plays on: the next arrange would only build it again. To drop the part from the song, use remove_part and the track goes with it.');
+    // A retired track — one no plan track names — goes, and so does the clip-level tidying on a track in use.
+    const retired = digest({ tracks: [{ partId: "bass-p", name: "P-bass", role: "bass", brief: "", plays: "0-3", liveName: "Keys [mate]" }] });
+    const clean = { message: "ok", actions: [{ type: "deleteTrack" as const, track: 1 }, { type: "deleteClip" as const, track: 1, slot: 0 }] };
+    expect(guardDecision(clean, owned(), retired)).toBe(clean);
+    // No song, or no snapshot to read the name from: nothing to refuse on.
+    expect(guardDecision(clean, owned())).toBe(clean);
+    expect(guardDecision({ message: "", actions: [{ type: "deleteTrack", track: 1 }] }, undefined, song).actions).toEqual([]);
   });
 
   test("add_part is a song edit: dropped with no song on the go, and legal after a compose in the same set", () => {

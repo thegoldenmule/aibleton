@@ -436,7 +436,19 @@ describe("AgentLoop track ownership", () => {
 
     expect(h.ableton.callsOf("fireClip").map((c) => c.args)).toEqual([[1, 0]]);
     expect(h.events.ofType("message").at(-1)?.text).toContain("I left one thing alone (fireClip on track 0)");
-    // Nothing mate does writes music: no MIDI track, clip, notes or instrument ever reaches Live from the brain.
-    for (const m of ["createMidiTrack", "createClip", "addNotes", "loadDrumKit"]) expect(h.ableton.callsOf(m)).toEqual([]);
+    // Nothing mate does writes music: the port has no method for it any more, so the only calls a
+    // turn can make are the look and the launch.
+    expect(new Set(h.ableton.calls.map((c) => c.method))).toEqual(new Set(["getSnapshot", "fireClip"]));
+  });
+
+  test("a delete_track on the drummer's track never reaches the port; one on a [mate] track does", async () => {
+    const h = harness([{ message: "Clearing up.", actions: [{ type: "deleteTrack", track: 0 }, { type: "deleteTrack", track: 1 }] }]);
+    const drums = h.ableton.session.tracks[0]!;
+    h.ableton.session = { ...h.ableton.session, tracks: [drums, { ...drums, index: 1, name: "old keys [mate]" }] };
+    h.loop.submit({ type: "userRequest", text: "get rid of it" }, "api");
+    await h.loop.settle();
+
+    expect(h.ableton.callsOf("deleteTrack").map((c) => c.args)).toEqual([[1]]);
+    expect(h.events.ofType("message").at(-1)?.text).toContain("I left one thing alone (deleteTrack on track 0)");
   });
 });
