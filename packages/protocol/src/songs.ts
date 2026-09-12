@@ -232,24 +232,30 @@ export const PlacementSchema = z.object({
 });
 export type Placement = z.infer<typeof PlacementSchema>;
 
-/** Most clips a drummer can hand the bandmate in one message: a whole row of a long form, not the grid. */
+/** Most cells a drummer can hand the bandmate in one message: a whole row of a long form, not the grid. */
 export const MAX_SELECTED_CLIPS = 16;
 
 /**
- * "This clip, here": a placement by its primary key. `partId` × `occurrence` is
- * the one identity of a clip at a position that survives a re-pick, a re-resolve
- * or a form edit; the picked sound, a repeat index or a bar number all change
- * under the drummer's feet. `slotId` rides along because `pick_slot` and
- * `get_slot_candidates` take it verbatim. Identifiers only — the song they point
- * into is the one the brain is already shown, and anything more would go stale
- * between the click and the message.
+ * "This cell, here": a part × occurrence, the one identity that survives a
+ * re-pick, a re-resolve or a form edit (the picked sound, a repeat index or a bar
+ * number all change under the drummer's feet). `slotId` rides along because
+ * `pick_slot` and `get_slot_candidates` take it verbatim. Identifiers only — the
+ * song they point into is the one the brain is already shown. An empty cell
+ * selects too: `kind: "rest"` (absent = clip) has no placement and maybe no slot,
+ * so its `slotId` is `sampleSlotId(partId, label)` — what `set_placement` makes.
  */
 export const ClipRefSchema = z.object({
   partId: z.string().min(1),
   occurrence: z.number().int().min(0).max(255),
   slotId: z.string().min(1),
+  kind: z.enum(["clip", "rest"]).optional(),
 });
 export type ClipRef = z.infer<typeof ClipRefSchema>;
+
+/** A selected empty cell, as opposed to a clip (the default when `kind` is absent). */
+export function isRestRef(ref: Pick<ClipRef, "kind">): boolean {
+  return ref.kind === "rest";
+}
 
 /** The key a selection is deduplicated and pruned by: the placement's identity, `"<partId>@<occurrence>"`. */
 export function clipRefKey(ref: Pick<ClipRef, "partId" | "occurrence">): string {

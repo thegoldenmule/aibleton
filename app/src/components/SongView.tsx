@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { bannedPicks, dawStatus, formTotalBars, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type AddPartRequest, type BanRecord, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
+import { bannedPicks, dawStatus, formTotalBars, isRestRef, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type AddPartRequest, type BanRecord, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
 import { shortName } from "../lib/format";
 import { CandidateList } from "./CandidateList";
 import { FormStrip } from "./FormStrip";
@@ -86,8 +86,9 @@ export function SongView({
   // Picks a ban has caught up with: still in the song until the next search replaces them.
   const bannedSlotIds = new Set(bannedPicks(song, bans).map((s) => s.id));
   const bannedClips = plan.placements.filter((p) => bannedSlotIds.has(p.slotId)).length;
+  // A rest last has no slot to list candidates for (its slot may not exist yet), so the list hides.
   const lastClip = selection[selection.length - 1];
-  const selected = lastClip ? plan.slots.find((s) => s.id === lastClip.slotId) ?? null : null;
+  const selected = lastClip && !isRestRef(lastClip) ? plan.slots.find((s) => s.id === lastClip.slotId) ?? null : null;
   const selectedTrack = selected ? plan.tracks.find((t) => t.partId === selected.partId) ?? null : null;
 
   const swallow = (p: Promise<void>) => p.catch(() => undefined);
@@ -254,7 +255,7 @@ export function SongView({
       ) : null}
 
       <p className="shrink-0 text-[10px] text-muted/70">
-        {plan.slots.length} sample slots · {picked} picked · {onDisk} on disk · {slotsInLive} in Live · “?” no pick yet, “○” picked, “✓” on disk, “▶” in Live · click a clip to select it, shift-click for more, Esc clears · “+ play” brings a part in, “rest” sits it out, the last row adds a part
+        {plan.slots.length} sample slots · {picked} picked · {onDisk} on disk · {slotsInLive} in Live · “?” no pick yet, “○” picked, “✓” on disk, “▶” in Live · click a clip to select it, shift-click for more, Esc clears · click an empty cell to select the rest, “play” on it brings the part in, “rest” sits a clip out, the last row adds a part
       </p>
     </div>
   );

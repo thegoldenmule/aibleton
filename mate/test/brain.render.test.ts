@@ -74,6 +74,56 @@ describe("renderSelection", () => {
     // With no song at all every ref is stale, and the block still says what was selected.
     expect(renderSelection([{ partId: "drums-kit", occurrence: 0, slotId: "drums-kit:a" }])).toContain("no longer in the song");
   });
+
+  test("an explicit kind:\"clip\" reads exactly like no kind at all", async () => {
+    const digest = songDigest(await fixtureSong());
+    const bare = renderSelection([{ partId: "bass-p", occurrence: 2, slotId: "bass-p:a" }], digest);
+    const explicit = renderSelection([{ partId: "bass-p", occurrence: 2, slotId: "bass-p:a", kind: "clip" }], digest);
+    expect(explicit).toBe(bare);
+    expect(bare).not.toContain("a rest is an empty cell");
+  });
+
+  test("a selected rest is written out with where it sits and what set_placement would bring in", async () => {
+    const song = await fixtureSong();
+    const rested = setPlacement(song, "bass-p", 1, false);
+    const digest = songDigest(rested);
+    const ref: ClipRef = { partId: "bass-p", occurrence: 1, slotId: "bass-p:b", kind: "rest" };
+    const text = renderSelection([ref], digest);
+    expect(text).toContain('Selected clips (1, in the order clicked; "this"/"these" mean them; a rest is an empty cell the drummer clicked):');
+    expect(text).toContain("1. slot_id=bass-p:b part_id=bass-p occurrence=1 — rests here (no clip): p bass (bass), section b #1 of 2, bars 9-16.");
+    expect(text).toContain("set_placement(part_id, occurrence, true) brings p bass in for this occurrence");
+    // The other `b` still plays, so the slot exists and the rest would share its pick.
+    expect(text).toContain("it would play bass-p:b's pick (none yet), shared with every b");
+    expect(text).toContain('"fill these"');
+    expect(text).not.toContain("no longer in the song");
+  });
+
+  test("a rest whose slot is gone says set_placement will make it", async () => {
+    const song = await fixtureSong();
+    const rested = setPlacement(setPlacement(song, "bass-p", 1, false), "bass-p", 3, false);
+    const digest = songDigest(rested);
+    expect(digest.slots.some((s) => s.id === "bass-p:b")).toBe(false);
+    const text = renderSelection([{ partId: "bass-p", occurrence: 3, slotId: "bass-p:b", kind: "rest" }], digest);
+    expect(text).toContain("rests here (no clip): p bass (bass), section b #2 of 2, bars 25-32");
+    expect(text).toContain("no slot yet: set_placement makes bass-p:b and searches Splice for it");
+  });
+
+  test("a rest the part has since filled is stale in its own words, not dropped", async () => {
+    const digest = songDigest(await fixtureSong());
+    const text = renderSelection([{ partId: "bass-p", occurrence: 1, slotId: "bass-p:b", kind: "rest" }], digest);
+    expect(text).toContain("1. slot_id=bass-p:b part_id=bass-p occurrence=1 — selected as a rest, but p bass now plays here");
+    expect(text).toContain("say so rather than resting or re-adding it");
+    expect(text).not.toContain("rests here (no clip)");
+  });
+
+  test("a rest with no part, no occurrence, the wrong slot id or no song is stale like a clip", async () => {
+    const song = await fixtureSong();
+    const digest = songDigest(setPlacement(song, "bass-p", 1, false));
+    expect(renderSelection([{ partId: "keys-rhodes", occurrence: 1, slotId: "keys-rhodes:b", kind: "rest" }], digest)).toContain("no longer in the song");
+    expect(renderSelection([{ partId: "bass-p", occurrence: 9, slotId: "bass-p:b", kind: "rest" }], digest)).toContain("no longer in the song");
+    expect(renderSelection([{ partId: "bass-p", occurrence: 1, slotId: "bass-p:a", kind: "rest" }], digest)).toContain("no longer in the song");
+    expect(renderSelection([{ partId: "bass-p", occurrence: 1, slotId: "bass-p:b", kind: "rest" }])).toContain("no longer in the song");
+  });
 });
 
 describe("renderInput with a selection", () => {

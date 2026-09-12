@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
-import type { Activity, ActivityKind, ClipRef, CommandSummary, ExternalCommand, Phase, RequestContext, Song, TranscriptEntry, TranscriptField } from "@aibleton/protocol";
+import { isRestRef, type Activity, type ActivityKind, type ClipRef, type CommandSummary, type ExternalCommand, type Phase, type RequestContext, type Song, type TranscriptEntry, type TranscriptField } from "@aibleton/protocol";
 import { ACTIVITY_LABEL } from "../lib/status";
 import { PanelHeader } from "./ui/PanelHeader";
 
@@ -230,7 +230,7 @@ function ContextChips({ context, song, onClearSelection }: { context: RequestCon
           type="button"
           onClick={onClearSelection}
           className="rounded-sm border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted hover:border-accent hover:text-foreground"
-          title={`Clear the ${selection.length} selected clip${selection.length === 1 ? "" : "s"} (Esc on the grid does too)`}
+          title={`Clear the ${selection.length} selected cell${selection.length === 1 ? "" : "s"} (Esc on the grid does too)`}
         >
           ×
         </button>
@@ -239,22 +239,24 @@ function ContextChips({ context, song, onClearSelection }: { context: RequestCon
   );
 }
 
-/** One selected clip as the grid names it — the part, then the section letter and which time round it is. */
+/** One selected cell as the grid names it — the part, then the section letter and which time round it is; a rest wears its dashed border. */
 function ClipChip({ clip, song }: { clip: ClipRef; song: Song | null }) {
+  const rest = isRestRef(clip);
   const occ = song?.plan.timeline[clip.occurrence];
   const nth = occ ? song!.plan.timeline.filter((o) => o.label === occ.label && o.index <= occ.index).length : clip.occurrence + 1;
   const slot = song?.plan.slots.find((s) => s.id === clip.slotId);
   const picked = slot ? (slot.candidates.find((c) => c.uuid === slot.pickedUuid)?.fileName ?? slot.resolved?.fileName ?? null) : null;
   return (
     <span
-      title={`${clip.slotId} at occurrence ${clip.occurrence}: ${picked ?? "no pick yet"}`}
-      className="flex items-baseline gap-1 rounded-sm border border-accent/50 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px]"
+      title={rest ? `${clip.partId} rests at occurrence ${clip.occurrence} — 'put it here' brings it in` : `${clip.slotId} at occurrence ${clip.occurrence}: ${picked ?? "no pick yet"}`}
+      className={`flex items-baseline gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] ${rest ? "border-dashed border-line bg-panel-2" : "border-accent/50 bg-accent/10"}`}
     >
-      <span className="text-accent">{clip.partId}</span>
+      <span className={rest ? "text-muted" : "text-accent"}>{clip.partId}</span>
       <span className="text-muted/70">·</span>
-      <span className="text-accent-2">
+      <span className={rest ? "text-muted" : "text-accent-2"}>
         {occ?.label ?? "?"} #{nth}
       </span>
+      {rest ? <span className="text-muted/70">(rest)</span> : null}
     </span>
   );
 }

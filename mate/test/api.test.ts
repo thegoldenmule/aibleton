@@ -135,6 +135,37 @@ describe("api", () => {
     expect(body.context?.selection).toEqual(selection);
   });
 
+  test("POST /commands passes a selected rest through with its kind", async () => {
+    const { app, submitted } = build();
+    const selection = [
+      { partId: "bass-p", occurrence: 1, slotId: "bass-p:b", kind: "rest" },
+      { partId: "drums-kit", occurrence: 0, slotId: "drums-kit:a" },
+    ];
+    const res = await app.request("/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: { type: "userRequest", text: "fill these", context: { page: "song", selection } } }),
+    });
+    expect(res.status).toBe(200);
+    const body = submitted[0]?.body as { context?: { selection?: unknown } };
+    expect(body.context?.selection).toEqual(selection);
+  });
+
+  test("POST /commands drops a selection with an unknown kind the way it drops any hint: page kept, words through, 200", async () => {
+    const { app, submitted } = build();
+    const selection = [{ partId: "bass-p", occurrence: 1, slotId: "bass-p:b", kind: "gap" }];
+    const res = await app.request("/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: { type: "userRequest", text: "this one", context: { page: "song", selection } } }),
+    });
+    expect(res.status).toBe(200);
+    const body = submitted[0]?.body as { text: string; context?: { page: string; selection?: unknown } };
+    expect(body.text).toBe("this one");
+    expect(body.context?.page).toBe("song");
+    expect(body.context?.selection).toBeUndefined();
+  });
+
   test("POST /commands drops a selection past the cap the way it drops any hint: page kept, words through, 200", async () => {
     const { app, submitted } = build();
     const selection = Array.from({ length: 17 }, (_, i) => ({ partId: "bass-p", occurrence: i, slotId: "bass-p:a" }));

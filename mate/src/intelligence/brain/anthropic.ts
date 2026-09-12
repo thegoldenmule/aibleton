@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { isMateTrack, parseForm } from "@aibleton/protocol";
+import { isMateTrack, isRestRef, parseForm, sampleSlotId } from "@aibleton/protocol";
 import type { ClipRef, DawState, RequestContext, Song } from "@aibleton/protocol";
 import type { Logger } from "../../log.ts";
 import type { AbletonPort } from "../../ports/ableton/types.ts";
@@ -236,12 +236,14 @@ function playsOccurrence(plays: string, occurrence: number): boolean {
 }
 
 /**
- * The clips the drummer clicked before typing, written out against the song so
+ * The cells the drummer clicked before typing, written out against the song so
  * the model reads "the bass in the second chorus" and not three ids. Each line
  * carries the exact arguments the song tools take. A ref the song has moved on
- * from — the part rests there now, or is gone — is named as stale rather than
- * dropped, so "make this quieter" about a clip that no longer exists gets an
- * answer instead of an action on the wrong thing. Pure; pinned by tests.
+ * from — the part rests there now, plays where a rest was clicked, or is gone —
+ * is named as stale rather than dropped, so "make this quieter" about a clip that
+ * no longer exists gets an answer instead of an action on the wrong thing. A rest
+ * needs no slot: the digest has none for a section a part plays nowhere, and
+ * `set_placement` makes it. Pure; pinned by tests.
  */
 export function renderSelection(selection: readonly ClipRef[], song?: SongDigest): string {
   const entries = song ? parseForm(song.form) : [];
@@ -251,24 +253,34 @@ export function renderSelection(selection: readonly ClipRef[], song?: SongDigest
     bar += entries[i]!.bars;
   }
   const lines = selection.map((ref, i) => {
-    const ids = `slot_id=${ref.slotId} part_id=${ref.partId} occurrence=${ref.occurrence}`;
+    const ids = `${i + 1}. slot_id=${ref.slotId} part_id=${ref.partId} occurrence=${ref.occurrence}`;
+    const stale = (why: string) => `${ids} — no longer in the song (${why}); say so rather than acting on it.`;
     const entry = entries[ref.occurrence];
     const track = song?.tracks.find((t) => t.partId === ref.partId);
-    const slot = song?.slots.find((s) => s.id === ref.slotId);
-    const live = entry && track && slot && slot.partId === ref.partId && slot.label === entry.label && playsOccurrence(track.plays, ref.occurrence);
-    if (!live) {
-      return `${i + 1}. ${ids} — no longer in the song (the part rests there now, or was removed); say so rather than acting on it.`;
-    }
+    if (!entry || !track) return stale("the part was removed, or the form is shorter");
+    const plays = playsOccurrence(track.plays, ref.occurrence);
     const ordinal = entries.slice(0, ref.occurrence + 1).filter((e) => e.label === entry.label).length;
     const total = entries.filter((e) => e.label === entry.label).length;
     const start = starts[ref.occurrence]! + 1;
+    const where = `${track.name} (${track.role}), section ${entry.label} #${ordinal} of ${total}, bars ${start}-${start + entry.bars - 1}`;
+    const slot = song?.slots.find((s) => s.id === ref.slotId);
+    if (isRestRef(ref)) {
+      if (plays) return `${ids} — selected as a rest, but ${track.name} now plays here; say so rather than resting or re-adding it.`;
+      if (ref.slotId !== sampleSlotId(ref.partId, entry.label)) return stale("that is not this cell's slot");
+      const then = slot
+        ? `it would play ${slot.id}'s pick (${slot.picked ?? "none yet"}), shared with every ${entry.label}`
+        : `no slot yet: set_placement makes ${ref.slotId} and searches Splice for it`;
+      return `${ids} — rests here (no clip): ${where}. set_placement(part_id, occurrence, true) brings ${track.name} in for this occurrence; ${then}.`;
+    }
+    if (!slot || slot.partId !== ref.partId || slot.label !== entry.label || !plays) return stale("the part rests there now, or was removed");
     const pick = slot.picked ? `pick: ${slot.picked}` : "pick: none yet";
-    return `${i + 1}. ${ids} — ${track.name} (${track.role}), section ${entry.label} #${ordinal} of ${total}, bars ${start}-${start + entry.bars - 1}, ${slot.loopBars}-bar loop, ${pick} (${slot.candidates} candidate${slot.candidates === 1 ? "" : "s"})`;
+    return `${ids} — ${where}, ${slot.loopBars}-bar loop, ${pick} (${slot.candidates} candidate${slot.candidates === 1 ? "" : "s"})`;
   });
+  const rests = selection.some(isRestRef) ? "; a rest is an empty cell the drummer clicked" : "";
   return [
-    `Selected clips (${selection.length}, in the order clicked; "this"/"these" mean them):`,
+    `Selected clips (${selection.length}, in the order clicked; "this"/"these" mean them${rests}):`,
     ...lines,
-    "A pick is per part × section: pick_slot(slot_id, …) changes the sound in every occurrence of that section, not just the clip clicked. set_placement(part_id, occurrence, false) rests exactly this one. get_slot_candidates(slot_id) lists each candidate's pack, bpm and key.",
+    'A pick is per part × section: pick_slot(slot_id, …) changes the sound in every occurrence of that section, not just the clip clicked. set_placement(part_id, occurrence, false) rests exactly this one. get_slot_candidates(slot_id) lists each candidate\'s pack, bpm and key. set_placement(part_id, occurrence, true) brings a part in for a selected rest — "fill these" / "put the bass here" means one call per selected rest and nothing else.',
   ].join("\n");
 }
 

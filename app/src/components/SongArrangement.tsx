@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { clipRefKey, ROLES, slotDownloaded, type AddPartRequest, type ClipRef, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
+import { clipRefKey, ROLES, sampleSlotId, slotDownloaded, type AddPartRequest, type ClipRef, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
 import { letterClass } from "./FormStrip";
 import { roleClass } from "./BandRoster";
 import { shortName } from "../lib/format";
@@ -12,12 +12,12 @@ const HEADER_PX = 200;
 /**
  * The song as it will be arranged: one column per form occurrence, one row per
  * track, in each cell the part x section slot looped to fill the occurrence.
- * Clicking a clip selects it for the bandmate ("this"); shift- or meta-click
- * adds more ("these"); the grid itself or Escape clears. Clips of the same slot
- * light up fainter: a pick is per part x section, so a change to one is a change
- * to all. An empty cell is a rest with a button to bring the part in, a clip has
- * one to rest it, and the dashed row under the tracks adds a part where the lineup
- * rule puts it. Scrolls horizontally on its own; vertical scroll is the session column's.
+ * Clicking a cell — clip or rest — selects it for the bandmate ("this"); shift-
+ * or meta-click adds more ("these"); the grid itself or Escape clears. Clips of
+ * the same slot light up fainter: a pick is per part x section. A click on a rest
+ * never adds a part; the "play" button on a selected rest does, as "rest" on a
+ * clip sits it out. The dashed row under the tracks adds a part where the lineup
+ * rule puts it. Scrolls horizontally on its own; vertical scroll is the column's.
  */
 export function SongArrangement({
   song,
@@ -35,11 +35,11 @@ export function SongArrangement({
   song: Song;
   /** What of the song is in the Live set, from the session snapshot. */
   daw: DawStatus;
-  /** The clips the drummer has clicked, in click order. */
+  /** The cells the drummer has clicked, clips and rests, in click order. */
   selection: readonly ClipRef[];
   /** Slots whose pick is from a pack banned since the last search; their clips wear a `⊘` until a search replaces them. */
   bannedSlotIds: ReadonlySet<string>;
-  /** A clip was clicked; `additive` when shift or meta was held. */
+  /** A cell was clicked; `additive` when shift or meta was held. */
   onSelect: (ref: ClipRef, additive: boolean) => void;
   onClearSelection: () => void;
   busy: boolean;
@@ -176,11 +176,15 @@ export function SongArrangement({
                 {plan.timeline.map((occ) => {
                   const placement = row?.get(occ.index);
                   const slot = placement ? slotById.get(placement.slotId) : undefined;
-                  const ref: ClipRef | null = placement ? { partId: placement.partId, occurrence: placement.occurrence, slotId: placement.slotId } : null;
-                  const selected = ref !== null && selectedKeys.has(clipRefKey(ref));
+                  // Every cell has a ref: a rest's slot id is the one set_placement would make for it.
+                  const ref: ClipRef =
+                    placement && slot
+                      ? { partId: placement.partId, occurrence: placement.occurrence, slotId: placement.slotId }
+                      : { partId: track.partId, occurrence: occ.index, slotId: sampleSlotId(track.partId, occ.label), kind: "rest" };
+                  const selected = selectedKeys.has(clipRefKey(ref));
                   return (
                     <div key={occ.index} className="flex gap-px" style={colStyle(occ.bars)}>
-                      {placement && slot && ref ? (
+                      {placement && slot ? (
                         Array.from({ length: placement.repeats }, (_, i) => (
                           <Clip
                             key={i}
@@ -199,15 +203,13 @@ export function SongArrangement({
                           />
                         ))
                       ) : (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => onSetPlaying(track.partId, occ.index, true)}
-                          className="group h-14 flex-1 rounded-sm border border-dashed border-line/70 text-[10px] text-muted/50 hover:border-line hover:text-muted disabled:cursor-not-allowed"
-                          title={`${track.name} rests here; click to bring it in for this ${occ.label}`}
-                        >
-                          <span className="opacity-0 group-hover:opacity-100">+ play</span>
-                        </button>
+                        <RestCell
+                          partName={track.name}
+                          label={occ.label}
+                          selected={selected}
+                          onSelect={(additive) => onSelect(ref, additive)}
+                          onPlay={busy ? null : () => onSetPlaying(track.partId, occ.index, true)}
+                        />
                       )}
                     </div>
                   );
@@ -270,6 +272,61 @@ export function SongArrangement({
           <div />
         </form>
       </div>
+    </div>
+  );
+}
+
+/**
+ * An empty cell: the part rests in this occurrence. It selects like a clip, and
+ * only once selected does it grow the "play" button that brings the part in —
+ * so a stray click on a gap can never spend a Splice search.
+ */
+function RestCell({
+  partName,
+  label,
+  selected,
+  onSelect,
+  onPlay,
+}: {
+  partName: string;
+  label: string;
+  /** This rest is in the selection. */
+  selected: boolean;
+  /** `additive` when shift or meta was held. */
+  onSelect: (additive: boolean) => void;
+  /** Brings the part in for this occurrence; null while an edit cannot be made. */
+  onPlay: (() => void) | null;
+}) {
+  return (
+    <div
+      data-clip
+      className={`group relative flex h-14 min-w-0 flex-1 overflow-hidden rounded-sm border border-dashed hover:border-line${selected ? " border-line ring-1 ring-accent" : " border-line/70"}`}
+      title={`${partName} rests here\nclick to select the rest for the bandmate; shift-click for more; “play” on a selected rest brings ${partName} in for this ${label}`}
+    >
+      <button
+        type="button"
+        onClick={(e) => onSelect(e.shiftKey || e.metaKey)}
+        aria-pressed={selected}
+        className="flex min-w-0 flex-1 cursor-pointer items-end px-1.5 py-1 text-left text-[10px] text-muted/50"
+      >
+        <span className={selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"}>rest</span>
+      </button>
+      {selected ? (
+        <span className="absolute right-1 top-1 flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!onPlay}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlay?.();
+            }}
+            className="rounded-sm border border-current/40 bg-panel/70 px-1 text-[10px] leading-tight text-muted opacity-60 hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
+            title={`Bring ${partName} in for this ${label}: a clip here, sharing the section's pick`}
+          >
+            play
+          </button>
+        </span>
+      ) : null}
     </div>
   );
 }

@@ -31,8 +31,12 @@ interface SelectionApi {
   /** Plain click replaces; `additive` (shift/meta) toggles membership, keeping click order. */
   toggle: (ref: ClipRef, additive: boolean) => void;
   clear: () => void;
-  /** Drop every clip `keep` rejects — the song moved on under it. */
-  prune: (keep: (ref: ClipRef) => boolean) => void;
+  /**
+   * Re-derive every ref against a song that moved under it: `fix` returns the
+   * ref itself to keep it, a new one when the cell changed kind, null to drop it.
+   * The array is kept when nothing changed, so nothing downstream re-renders.
+   */
+  reconcile: (fix: (ref: ClipRef) => ClipRef | null) => void;
 }
 
 const SelectionContext = createContext<SelectionApi | null>(null);
@@ -63,13 +67,19 @@ export function WorkspaceSelectionProvider({ children }: { children: ReactNode }
     });
   }, []);
   const clear = useCallback(() => setClips((current) => (current.length === 0 ? current : [])), []);
-  const prune = useCallback((keep: (ref: ClipRef) => boolean) => {
+  const reconcile = useCallback((fix: (ref: ClipRef) => ClipRef | null) => {
     setClips((current) => {
-      const next = current.filter(keep);
-      return next.length === current.length ? current : next;
+      let changed = false;
+      const next: ClipRef[] = [];
+      for (const ref of current) {
+        const fixed = fix(ref);
+        if (fixed !== ref) changed = true;
+        if (fixed) next.push(fixed);
+      }
+      return changed ? next : current;
     });
   }, []);
-  const value = useMemo(() => ({ selection, publish, clips, toggle, clear, prune }), [selection, publish, clips, toggle, clear, prune]);
+  const value = useMemo(() => ({ selection, publish, clips, toggle, clear, reconcile }), [selection, publish, clips, toggle, clear, reconcile]);
   return <SelectionContext value={value}>{children}</SelectionContext>;
 }
 
@@ -97,19 +107,19 @@ const NO_CLIPS: ClipRef[] = [];
 const noop = () => undefined;
 
 /**
- * The clips clicked on the song, in click order, and the three ways they
- * change. The song page owns the clicks and the pruning; the conversation
+ * The cells clicked on the song, in click order, and the three ways they
+ * change. The song page owns the clicks and the reconciling; the conversation
  * shows them as chips with one clear button. They are not cleared on
  * navigation, only hidden from the context — walk to the bands page and back
  * and your clips are still lit.
  */
-export function useClipSelection(): Pick<SelectionApi, "clips" | "toggle" | "clear" | "prune"> {
+export function useClipSelection(): Pick<SelectionApi, "clips" | "toggle" | "clear" | "reconcile"> {
   const api = use(SelectionContext);
   return {
     clips: api?.clips ?? NO_CLIPS,
     toggle: api?.toggle ?? noop,
     clear: api?.clear ?? noop,
-    prune: api?.prune ?? noop,
+    reconcile: api?.reconcile ?? noop,
   };
 }
 
