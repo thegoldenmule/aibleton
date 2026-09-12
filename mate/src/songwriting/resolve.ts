@@ -326,8 +326,8 @@ export interface ResolveDeps {
   log: Logger;
   signal: AbortSignal;
   concurrency?: number;
-  /** Called with the song so far each time a slot's candidates are in; save and publish it here. */
-  onSlot?: (song: Song) => Promise<void>;
+  /** Called each time a slot's candidates are in, with the song so far and the slot as it now stands; record and publish it here. */
+  onSlot?: (song: Song, slot: SampleSlot) => Promise<void>;
   /**
    * Search only these slots. The rest come back exactly as they went in and are never reported
    * failed: this is how a part just added gets its sounds without every other slot being re-ranked
@@ -388,8 +388,9 @@ export async function resolveSong(song: Song, deps: ResolveDeps): Promise<Resolv
       return;
     }
     const candidates = rankCandidates(ctx, hits);
-    slots[targets[slotIndex]!.at] = { ...ctx.slot, candidates, pickedUuid: choosePick(ctx.slot, candidates) };
-    if (deps.onSlot) await deps.onSlot(withSlots());
+    const found: SampleSlot = { ...ctx.slot, candidates, pickedUuid: choosePick(ctx.slot, candidates) };
+    slots[targets[slotIndex]!.at] = found;
+    if (deps.onSlot) await deps.onSlot(withSlots(), found);
   };
 
   // Slots with no queries at all cannot be searched; report them up front.

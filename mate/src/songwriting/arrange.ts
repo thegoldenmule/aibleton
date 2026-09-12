@@ -20,8 +20,13 @@ export interface ArrangeDeps {
   log: Logger;
   /** Checked before each step; an aborted request stops starting new ones. */
   signal: AbortSignal;
-  /** Called with the song after a track is created for it (its `liveName` is set); save and publish it here. */
-  onProgress: (song: Song) => Promise<void>;
+  /**
+   * Called after a track is created for a part, with the name it got. Record it here; a song
+   * returned replaces the local update, so the run carries on from what was actually saved.
+   */
+  onTrackCreated?: (partId: string, liveName: string) => Promise<Song | void>;
+  /** Called after a retired track is deleted, by name. Same contract as `onTrackCreated`. */
+  onTrackDeleted?: (liveName: string) => Promise<Song | void>;
   /** Called with every snapshot taken, so the app sees Live change round by round. */
   onSnapshot?: (session: DawState) => void;
   /**
@@ -116,11 +121,11 @@ export async function arrangeSong(song: Song, deps: ArrangeDeps): Promise<Arrang
         return;
       case "createTrack": {
         await ableton.createAudioTrack(step.name, ctx);
-        current = SongSchema.parse({
+        const named = SongSchema.parse({
           ...current,
           plan: { ...current.plan, tracks: current.plan.tracks.map((t) => (t.partId === step.partId ? { ...t, liveName: step.name } : t)) },
         });
-        await deps.onProgress(current);
+        current = (await deps.onTrackCreated?.(step.partId, step.name)) ?? named;
         return;
       }
       case "replaceClip":
@@ -154,11 +159,11 @@ export async function arrangeSong(song: Song, deps: ArrangeDeps): Promise<Arrang
         return;
       case "deleteTrack": {
         await ableton.deleteTrack(step.track, ctx);
-        current = SongSchema.parse({
+        const forgotten = SongSchema.parse({
           ...current,
           plan: { ...current.plan, retiredTracks: current.plan.retiredTracks.filter((n) => n !== step.name) },
         });
-        await deps.onProgress(current);
+        current = (await deps.onTrackDeleted?.(step.name)) ?? forgotten;
         return;
       }
     }

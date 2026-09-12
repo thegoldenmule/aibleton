@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SongPlanSchema, songTracks } from "@aibleton/protocol";
 import type { Band, SongBrief, Template } from "@aibleton/protocol";
-import { fitLoop, layoutSong } from "../src/songwriting/layout.ts";
+import { fitLoop, layoutSong } from "@aibleton/protocol";
 
 const template: Template = {
   id: "tpl",

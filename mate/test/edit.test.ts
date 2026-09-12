@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { dawStatus } from "@aibleton/protocol";
+import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError, addPart, applyAddedPart, dawStatus, planAddPart, removePart, setPlacement } from "@aibleton/protocol";
 import type { Song } from "@aibleton/protocol";
-import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError, addPart, removePart, setPlacement } from "../src/songwriting/edit.ts";
 import { InMemoryAbletonAdapter } from "../src/ports/ableton/stub.ts";
 import { fixtureSong } from "./helpers/song.ts";
 
@@ -182,5 +181,32 @@ describe("setPlacement", () => {
     expect(setPlacement(song, "bass-p", 1, true)).toBe(song);
     expect(() => setPlacement(song, "nope", 0, true)).toThrow(PartNotFoundError);
     expect(() => setPlacement(song, "bass-p", 9, true)).toThrow(OccurrenceNotFoundError);
+  });
+});
+
+describe("planAddPart and applyAddedPart", () => {
+  test("planAddPart decides and mints without touching the song; applyAddedPart makes the same song addPart does", async () => {
+    const song = await fixtureSong();
+    const planned = planAddPart(song, { role: "keys", name: "Rhodes", brief: "warm rhodes chords", occurrences: [1, 3] });
+    expect(planned.part).toEqual({ id: "keys-rhodes", role: "keys", name: "Rhodes", brief: "warm rhodes chords" });
+    expect(planned.occurrences).toEqual([1, 3]);
+    // Nothing applied yet.
+    expect(song.plan.tracks.some((t) => t.partId === "keys-rhodes")).toBe(false);
+
+    const applied = applyAddedPart(song, planned.part, planned.occurrences);
+    expect(applied).toEqual(addPart(song, { role: "keys", name: "Rhodes", brief: "warm rhodes chords", occurrences: [1, 3] }).song);
+    expect(applied.plan.slots.filter((s) => s.partId === "keys-rhodes").map((s) => s.id)).toEqual(["keys-rhodes:b"]);
+  });
+
+  test("planAddPart by the rule answers timeline indexes, and the same result applied twice is refused", async () => {
+    const song = await fixtureSong();
+    const planned = planAddPart(song, { role: "keys" });
+    expect(planned.occurrences.length).toBeGreaterThan(0);
+    expect(planned.occurrences.every((i) => song.plan.timeline.some((o) => o.index === i))).toBe(true);
+    const once = applyAddedPart(song, planned.part, planned.occurrences);
+    expect(() => applyAddedPart(once, planned.part, planned.occurrences)).toThrow(InvalidPartError);
+    // Applying is as strict about occurrences as planning is: a result from another form does not fit.
+    expect(() => applyAddedPart(song, planned.part, [99])).toThrow(OccurrenceNotFoundError);
+    expect(() => planAddPart(song, { role: " " })).toThrow(InvalidPartError);
   });
 });

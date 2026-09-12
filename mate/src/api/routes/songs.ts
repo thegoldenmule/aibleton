@@ -2,6 +2,10 @@ import { Hono } from "hono";
 import {
   AddPartRequestSchema,
   ComposeSongRequestSchema,
+  InvalidPartError,
+  LastPartError,
+  OccurrenceNotFoundError,
+  PartNotFoundError,
   PickSlotRequestSchema,
   SetPlacementRequestSchema,
   type ActiveSongResponse,
@@ -11,6 +15,7 @@ import {
   type DownloadSongResponse,
   type ResolveSongResponse,
   type SongHistoryResponse,
+  type SongLogResponse,
   type SongListResponse,
   type SongResponse,
   type UndoSongResponse,
@@ -20,7 +25,6 @@ import type { Logger } from "../../log.ts";
 import { ModelRefusedError } from "../../core/anthropic.ts";
 import { describeStep } from "../../songwriting/arrange.ts";
 import { downloadPlan } from "../../songwriting/download.ts";
-import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError } from "../../songwriting/edit.ts";
 import { EmptyLibraryError } from "../../songwriting/pick.ts";
 import { BannedPackError, NotACandidateError, SlotNotFoundError } from "../../songwriting/resolve.ts";
 import { NothingToRedoError, NothingToUndoError, type SongService } from "../../songwriting/service.ts";
@@ -271,6 +275,14 @@ export function songRoutes(deps: SongRouteDeps): Hono {
     const loaded = await load(c);
     if ("error" in loaded) return loaded.error;
     const body: SongHistoryResponse = { history: await deps.songs.history(loaded.song.id) };
+    return c.json(body);
+  });
+
+  /** The song's log, oldest first: the truth its record is rebuilt from. For inspection; the app does not read it. */
+  r.get("/songs/:id/log", async (c) => {
+    const loaded = await load(c);
+    if ("error" in loaded) return loaded.error;
+    const body: SongLogResponse = { entries: await deps.songs.log(loaded.song.id) };
     return c.json(body);
   });
 

@@ -11,7 +11,7 @@ import { SongStore } from "../src/core/songs.ts";
 import { StateStore } from "../src/core/state.ts";
 import { silentLogger } from "../src/log.ts";
 import { makeSession } from "./helpers/fakes.ts";
-import { fixtureSong } from "./helpers/song.ts";
+import { fixtureSong, openSong } from "./helpers/song.ts";
 
 let dir: string;
 let sessions: SessionStore;
@@ -22,7 +22,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "mate-restore-"));
   time = 1_000;
   sessions = new SessionStore({ dir: join(dir, "sessions"), now: () => (time += 1) });
-  songs = new SongStore({ dir: join(dir, "songs") });
+  songs = new SongStore({ dir: join(dir, "songs"), now: () => 1 });
 });
 
 afterEach(async () => {
@@ -53,7 +53,7 @@ async function record(song: Song | null): Promise<{ id: string; path: string; sn
   store.setGoal("keep time at 120");
   store.setLastMessage("On it.", 11, "req_1");
   if (song) {
-    await songs.save(song);
+    await openSong(songs, song);
     store.setSong(song);
   }
   // Volatile: written down nowhere, and the restored store must not have them.

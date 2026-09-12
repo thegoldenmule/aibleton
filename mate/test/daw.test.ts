@@ -48,7 +48,6 @@ async function builtBass(beats = 16): Promise<{ song: Song; live: InMemoryAbleto
     ableton: live,
     log: silentLogger,
     signal: new AbortController().signal,
-    onProgress: async () => {},
   });
   expect(fullyArranged(out.status)).toBe(true);
   return { song: out.song, live, track: 5 };

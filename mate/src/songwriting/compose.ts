@@ -1,11 +1,10 @@
-import { SongSchema, genreKey } from "@aibleton/protocol";
+import { SongSchema, genreKey, layoutSong } from "@aibleton/protocol";
 import type { Band, ComposeStage, Song, SongBrief, Template, TranscriptField } from "@aibleton/protocol";
 import { newId } from "../core/commands.ts";
 import type { RecipeBook } from "../core/recipes.ts";
 import type { Briefer } from "./briefer/types.ts";
 import { applyFeedback } from "./feedback.ts";
 import { staffBand } from "./library.ts";
-import { layoutSong } from "./layout.ts";
 import { askFields, briefFields, editFields, layoutFields, pickedFields } from "./narrate.ts";
 import { bandGenreKeys, genreKeysIn, matchesGenre, pickBand, pickTemplate, tokenize } from "./pick.ts";
 

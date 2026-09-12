@@ -3,7 +3,7 @@ import type { ClipRef } from "@aibleton/protocol";
 import { renderInput, renderSelection } from "../src/intelligence/brain/anthropic.ts";
 import type { BrainInput } from "../src/intelligence/brain/types.ts";
 import { songDigest } from "../src/songwriting/digest.ts";
-import { setPlacement } from "../src/songwriting/edit.ts";
+import { setPlacement } from "@aibleton/protocol";
 import { makeSession } from "./helpers/fakes.ts";
 import { fixtureSong } from "./helpers/song.ts";
 

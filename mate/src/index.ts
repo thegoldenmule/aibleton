@@ -10,7 +10,6 @@ import { StateStore } from "./core/state.ts";
 import { createBandLibrary } from "./core/bands.ts";
 import { createBanLibrary } from "./core/bans.ts";
 import { RecipeBook, createRecipeLibrary } from "./core/recipes.ts";
-import { SongHistoryStore } from "./core/song-history.ts";
 import { SongStore } from "./core/songs.ts";
 import { createTemplateLibrary } from "./core/templates.ts";
 import { SessionManager, SessionStore } from "./core/sessions.ts";
@@ -37,7 +36,7 @@ async function main(): Promise<void> {
   const events = new EventBus<MateEvent>();
   const store = new StateStore(events);
   const mailbox = new Mailbox();
-  const songs = new SongStore({ dir: config.songsDir });
+  const songs = new SongStore({ dir: config.songsDir, now: () => clock.now(), log: createLogger("songs") });
 
   // The libraries open before the session, because they are a different
   // aggregate with a different log and nothing about them depends on which
@@ -175,8 +174,6 @@ async function main(): Promise<void> {
   // One implementation of every song operation, shared by the REST routes and the loop.
   const songService = new SongService({
     songs,
-    // Under the songs directory: `SongStore.list` reads only `*.json`, so the subdirectory is invisible to it.
-    history: new SongHistoryStore({ dir: join(config.songsDir, "history"), log: createLogger("history") }),
     templates,
     bands,
     briefer: brieferResult.briefer,

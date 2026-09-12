@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { applyFeedback } from "../src/songwriting/feedback.ts";
 import { briefFields, editFields, layoutFields, pickedFields } from "../src/songwriting/narrate.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
-import { layoutSong } from "../src/songwriting/layout.ts";
+import { layoutSong } from "@aibleton/protocol";
 import { fixtureBand, fixtureTemplate } from "./helpers/song.ts";
 
 const value = (fields: { label: string; value: string }[], label: string) => fields.find((f) => f.label === label)?.value;

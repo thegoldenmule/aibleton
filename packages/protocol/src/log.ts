@@ -89,7 +89,7 @@ function compareIds(a: string, b: string): number {
  * the other through a zod parse, and stringifying both would call two identical
  * bands different.
  */
-function sameDocument(a: unknown, b: unknown): boolean {
+export function sameDocument(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {

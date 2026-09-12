@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Band, SongBrief, Template } from "@aibleton/protocol";
-import { fallbackLineup, foundationOrder, sectionIntensity, songLineup } from "../src/songwriting/lineup.ts";
-import { layoutSong } from "../src/songwriting/layout.ts";
+import { fallbackLineup, foundationOrder, layoutSong, sectionIntensity, songLineup } from "@aibleton/protocol";
 import { fixtureBand, fixtureTemplate } from "./helpers/song.ts";
 
 const template: Template = fixtureTemplate({ form: "a8 b8 a8 b8 c4 b8" });

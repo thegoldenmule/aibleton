@@ -3,7 +3,7 @@ import type { Song } from "@aibleton/protocol";
 import { pendingDownloadUuids } from "@aibleton/protocol";
 import { silentLogger } from "../src/log.ts";
 import { FixtureSpliceAdapter } from "../src/ports/splice/stub.ts";
-import { downloadPicks, downloadPlan, reuseDownloaded } from "../src/songwriting/download.ts";
+import { downloadPicks, downloadPlan, reuseDownloaded, type Downloaded } from "../src/songwriting/download.ts";
 import { pickCandidate, resolveSong } from "../src/songwriting/resolve.ts";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { fixtureSong } from "./helpers/song.ts";
@@ -29,9 +29,22 @@ function drumsA(song: Song, uuid: string) {
 
 const deps = (splice: FakeSplice | FixtureSpliceAdapter, over: Partial<Parameters<typeof downloadPicks>[1]> = {}) => {
   const progress: Song[] = [];
+  /** The file each progress call said had just landed; `undefined` for the up-front call about files already on disk. */
+  const landed: (string | undefined)[] = [];
   return {
-    deps: { splice, dir: "/tmp/mate-test-downloads", log: silentLogger, signal: new AbortController().signal, onProgress: async (s: Song) => void progress.push(s), ...over },
+    deps: {
+      splice,
+      dir: "/tmp/mate-test-downloads",
+      log: silentLogger,
+      signal: new AbortController().signal,
+      onProgress: async (s: Song, downloaded?: Downloaded) => {
+        progress.push(s);
+        landed.push(downloaded?.uuid);
+      },
+      ...over,
+    },
     progress,
+    landed,
   };
 };
 
@@ -69,10 +82,12 @@ describe("downloadPicks", () => {
   test("downloads each distinct uuid once, resolves every slot sharing it, reports progress per success", async () => {
     const { song, shared, unpicked } = await prepared();
     const splice = new FakeSplice();
-    const { deps: d, progress } = deps(splice);
+    const { deps: d, progress, landed } = deps(splice);
     const out = await downloadPicks(song, d);
     const distinct = pendingDownloadUuids(song.plan);
     expect(splice.calls.map((c) => c.args[0])).toEqual(distinct);
+    // Each call names the file that just landed, so the caller can record that one fact.
+    expect(landed).toEqual(distinct);
     expect(splice.calls.every((c) => c.args[1] === "/tmp/mate-test-downloads")).toBe(true);
     expect(out.failed).toEqual([]);
     expect(out.downloaded.map((x) => x.uuid)).toEqual(distinct);

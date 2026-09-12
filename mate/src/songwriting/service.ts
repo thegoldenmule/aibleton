@@ -1,7 +1,26 @@
-import { isBannedPack, type Activity, type ActivityKind, type Band, type BanRecord, type BandPart, type ComposeStage, type Song, type SongHistory, type Template, type TranscriptField } from "@aibleton/protocol";
+import {
+  isBannedPack,
+  planAddPart,
+  redoTarget,
+  removePart,
+  setPlacement,
+  undoTarget,
+  type Activity,
+  type ActivityKind,
+  type AddPartInput,
+  type Band,
+  type BanRecord,
+  type BandPart,
+  type ComposeStage,
+  type Song,
+  type SongEvent,
+  type SongHistory,
+  type SongLogEntry,
+  type Template,
+  type TranscriptField,
+} from "@aibleton/protocol";
 import { newId } from "../core/commands.ts";
 import type { RecipeBook } from "../core/recipes.ts";
-import type { SongHistoryStore } from "../core/song-history.ts";
 import type { SongStore } from "../core/songs.ts";
 import type { StateStore } from "../core/state.ts";
 import type { Logger } from "../log.ts";
@@ -10,25 +29,20 @@ import type { SplicePort } from "../ports/splice/types.ts";
 import type { Briefer } from "./briefer/index.ts";
 import { arrangeSong, describeStep, underDir, type ArrangeOutcome } from "./arrange.ts";
 import { composeSong } from "./compose.ts";
-import { downloadPicks, reuseDownloaded, type DownloadOutcome } from "./download.ts";
+import { downloadPicks, type DownloadOutcome } from "./download.ts";
 import { layTemplate, staffBand } from "./library.ts";
-import { addPart, removePart, setPlacement, type AddPartInput } from "./edit.ts";
-import { carryForward, undoKey } from "./history.ts";
 import { songFields } from "./narrate.ts";
 import { pickCandidate, resolveSong } from "./resolve.ts";
 
 /**
- * Every song operation, once. The pure modules (compose, resolve, edit,
- * arrange, download) decide what changes; this is the only place a song is
- * persisted, published to the app and narrated. Two callers: the REST routes,
- * which the drummer's clicks reach directly, and the agent loop, which reaches
- * it through brain actions. Routes keep the Hono plumbing and every status
- * code; nothing in here knows about HTTP.
- *
- * Mutating methods take an explicit `Song` because the routes address
- * `/songs/:id` while the loop always means the active one
- * (`svc.setPlacement(svc.requireActive(), …)`), evaluated when the action is
- * applied rather than when the brain decided on it.
+ * Every song operation, once. The pure modules decide what changes; this is
+ * the only place a song is persisted, published and narrated, for both the
+ * REST routes and the agent loop's brain actions. Persisting is appending to
+ * the song's log: each mutating method validates with the pure function first
+ * (whose throw the route turns into a status code), then writes the *event*
+ * the fold re-applies; undo is a pointer into that log. Methods take an
+ * explicit `Song` because routes address `/songs/:id` while the loop means the
+ * active one, evaluated when the action is applied, not when it was decided.
  */
 
 /** Compose was asked for while a song was already active. The drummer clears it first, or says so. */
@@ -102,9 +116,8 @@ export interface AddPartOutcome {
 }
 
 export interface SongServiceDeps {
+  /** The song aggregate: one log per song, the projection beside it, the undo pointer derived from it. */
   songs: SongStore;
-  /** The undo stack of every song, one bounded file each. Written only from `recorded`, `undo` and `redo`. */
-  history: SongHistoryStore;
   /**
    * The template library: the forms compose chooses from, and where the one it
    * lays out for a drummer who has none yet is saved. Structural rather than
@@ -213,11 +226,10 @@ export class SongService {
     return song;
   }
 
+  /** Removes the song, its log and its record; clears it when it was the active one. */
   async delete(id: string): Promise<boolean> {
     const deleted = await this.deps.songs.delete(id);
     if (deleted && this.deps.store.getSong()?.id === id) this.deps.store.setSong(null);
-    // Its undo stack goes with it: twenty snapshots of a song that no longer exists are just disk.
-    await this.deps.history.drop(id);
     return deleted;
   }
 
@@ -257,7 +269,7 @@ export class SongService {
         if (templates.length === 0) templates = [await this.seedTemplate(seed, narrate)];
         if (bands.length === 0) bands = [await this.seedBand(seed, opts.signal, narrate)];
 
-        const song = await composeSong({
+        const composed = await composeSong({
           onProgress: narrate,
           text: opts.text,
           seed,
@@ -270,7 +282,10 @@ export class SongService {
           now: this.deps.now,
           signal: opts.signal,
         });
-        await this.deps.songs.save(song);
+        // The opening line of a new log. Its step is the floor: the search below joins it, so
+        // undoing everything returns the searched song, and a compose is never itself a step.
+        const step = newId("step");
+        const song = await this.deps.songs.append(composed.id, [{ type: "song.composed", song: composed, step }]);
         this.deps.store.setSong(song);
         // The closing reply carries the same facts the trail built up, so the song is legible at a glance later.
         this.deps.store.setLastMessage(song.brief.summary, this.deps.now(), undefined, songFields(song.template, song.band, song.brief, song.plan));
@@ -278,14 +293,13 @@ export class SongService {
         // Search is free and always wanted, and a guarantee enforced by a prompt is
         // not a guarantee, so it is chained here rather than left to the caller.
         // The song is already saved and active: a failure costs candidates, not the song.
-        // It runs under the compose activity, hence `searchSlots` rather than `resolve`, and it is
-        // not `recorded`: a new song has no before to go back to, so a compose is never an undo step.
-        // The search shares the compose's bar, mapped into the tail of it, so it never runs backwards.
+        // It runs under the compose activity, hence `searchSlots` rather than `resolve`, and
+        // shares the compose's bar, mapped into the tail of it, so it never runs backwards.
         update("searching Splice for every slot", { fraction: COMPOSE_FRACTION.done });
         const searching: ActivityUpdate = (message, extra) =>
           update(message, { ...extra, fraction: COMPOSE_FRACTION.done + (1 - COMPOSE_FRACTION.done) * (extra?.fraction ?? 0) });
         try {
-          return { song: (await this.queue(song, (fresh) => this.searchSlots(fresh, opts.signal, searching))).song };
+          return { song: (await this.queue(song, (fresh) => this.searchSlots(fresh, opts.signal, searching, undefined, step))).song };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           this.deps.log.warn(`searching Splice after composing ${song.id} failed: ${message}`);
@@ -332,27 +346,29 @@ export class SongService {
 
   /**
    * Search Splice for every slot and store ranked candidates. Free. Slow-ish:
-   * a few queries per slot, fanned out, so each slot is saved and published as
-   * its candidates land, and the run carries on even if the browser that asked
-   * for it goes away (a reload mid-resolve loses nothing).
+   * a few queries per slot, fanned out, so each slot is recorded and published
+   * as its candidates land, and the run carries on even if the browser that
+   * asked for it goes away (a reload mid-resolve loses nothing). One undo step,
+   * and only if something moved: a search that found the same sounds again
+   * appends nothing.
    */
   async resolve(song: Song, signal: AbortSignal, requestId?: string, only?: readonly string[]): Promise<ResolveOutcome> {
     const message = only ? `searching Splice for ${only.length} slot${only.length === 1 ? "" : "s"}` : "searching Splice for every slot";
-    // One undo step, and only if the plan moved: a search that found the same sounds again pushes nothing.
     return this.withActivity(
       { kind: "resolve", request: song.request.text, message, fraction: 0, ...(requestId ? { requestId } : {}) },
-      (update) => this.recorded(song, message, (fresh) => this.searchSlots(fresh, signal, update, only)),
+      (update) => this.queue(song, (fresh) => this.searchSlots(fresh, signal, update, only)),
     );
   }
 
   /**
    * The search itself, on a song whose turn the caller already holds — no queue, no activity of
-   * its own. `resolve` wraps it in both; `compose` runs it under the compose activity; `addPart`
-   * runs it inside the hold it took for the edit, which is the one place calling `resolve` instead
-   * would deadlock on `single`. `only` narrows the search to those slots, so the rest of the song
-   * keeps its picks.
+   * its own. `resolve` wraps it in both; `compose` runs it under the compose activity and its
+   * opening's step; `addPart` runs it inside the hold it took for the edit, under the edit's step,
+   * which is the one place calling `resolve` instead would deadlock on `single`. Each slot is one
+   * `slot.resolved` line as it lands; nothing is written at the end. `only` narrows the search to
+   * those slots, so the rest of the song keeps its picks.
    */
-  private async searchSlots(fresh: Song, signal: AbortSignal, update: ActivityUpdate, only?: readonly string[]): Promise<ResolveOutcome> {
+  private async searchSlots(fresh: Song, signal: AbortSignal, update: ActivityUpdate, only?: readonly string[], step = newId("step")): Promise<ResolveOutcome> {
     const total = only ? only.length : fresh.plan.slots.length;
     let done = 0;
     const bans = this.deps.bans.all();
@@ -362,16 +378,13 @@ export class SongService {
       signal,
       ...(only ? { only } : {}),
       isBanned: (sound) => isBannedPack(sound.pack, bans),
-      onSlot: async (s) => {
+      onSlot: async (_song, slot) => {
         done += 1;
         update(`searched Splice for ${done} of ${total} slots`, { fraction: total > 0 ? done / total : 1 });
-        this.publish(await this.deps.songs.save(reuseDownloaded(s)));
+        await this.commit(fresh.id, [{ type: "slot.resolved", slotId: slot.id, candidates: slot.candidates, pickedUuid: slot.pickedUuid, step }]);
       },
     });
-    // A pick that another slot already has on disk is reused for free.
-    const saved = await this.deps.songs.save(reuseDownloaded(result.song));
-    this.publish(saved);
-    return { song: saved, failedSlotIds: result.failedSlotIds };
+    return { song: (await this.deps.songs.get(fresh.id)) ?? fresh, failedSlotIds: result.failedSlotIds };
   }
 
   /**
@@ -381,22 +394,19 @@ export class SongService {
   async pick(song: Song, slotId: string, soundUuid: string, requestId?: string): Promise<Song> {
     return this.edit(song, `choosing a sound for ${slotId}`, requestId, async (fresh) => {
       const bans = this.deps.bans.all();
-      const saved = await this.deps.songs.save(reuseDownloaded(pickCandidate(fresh, slotId, soundUuid, (sound) => isBannedPack(sound.pack, bans))));
-      this.publish(saved);
-      return saved;
+      pickCandidate(fresh, slotId, soundUuid, (sound) => isBannedPack(sound.pack, bans));
+      return this.commit(fresh.id, [{ type: "slot.picked", slotId, uuid: soundUuid, step: newId("step") }]);
     });
   }
 
   /**
-   * Bring a part in for one occurrence, or rest it.
+   * Bring a part in for one occurrence, or rest it. A cell already as asked appends nothing.
    * @throws PartNotFoundError, OccurrenceNotFoundError
    */
   async setPlacement(song: Song, partId: string, occurrence: number, plays: boolean, requestId?: string): Promise<Song> {
     return this.edit(song, `${plays ? "bringing" : "resting"} ${partId} in ${occurrence + 1}`, requestId, async (fresh) => {
-      const edited = setPlacement(fresh, partId, occurrence, plays);
-      const saved = edited === fresh ? edited : await this.deps.songs.save(edited);
-      this.publish(saved);
-      return saved;
+      setPlacement(fresh, partId, occurrence, plays);
+      return this.commit(fresh.id, [{ type: "placement.set", partId, occurrence, plays, step: newId("step") }]);
     });
   }
 
@@ -406,35 +416,35 @@ export class SongService {
    */
   async removePart(song: Song, partId: string, requestId?: string): Promise<Song> {
     return this.edit(song, `dropping ${partId}`, requestId, async (fresh) => {
-      const saved = await this.deps.songs.save(removePart(fresh, partId));
-      this.publish(saved);
-      return saved;
+      removePart(fresh, partId);
+      return this.commit(fresh.id, [{ type: "part.removed", partId, step: newId("step") }]);
     });
   }
 
   /**
    * Bring a new part into the song, then search Splice for its slots and nothing
-   * else. Two activities — the part is saved before the slow search, so an abort
-   * mid-search leaves it in the song with empty slots — but **one** undo step and
-   * one hold on the song: the search goes through `searchSlots` inside the turn
-   * the edit took, because `resolve` from here would queue behind ourselves and
+   * else. Two activities — the part is recorded before the slow search, so an
+   * abort mid-search leaves it in the song with empty slots — but **one** undo
+   * step (the `part.added` and its `slot.resolved` lines share a step) and one
+   * hold on the song: the search goes through `searchSlots` inside the turn the
+   * edit took, because `resolve` from here would queue behind ourselves and
    * never run. A part that plays nowhere yet has no slots, so nothing is searched.
    * @throws InvalidPartError, OccurrenceNotFoundError
    */
   async addPart(song: Song, input: AddPartInput, signal: AbortSignal, requestId?: string): Promise<AddPartOutcome> {
     const label = `${input.name?.trim() || input.role.trim()} (${input.role.trim()})`;
     const activity = (kind: ActivityKind, message: string, fraction: number | null) => ({ kind, request: song.request.text, message, fraction, ...(requestId ? { requestId } : {}) });
-    return this.recorded(song, `adding ${label}`, async (fresh) => {
+    return this.queue(song, async (fresh) => {
+      const step = newId("step");
       const added = await this.withActivity(activity("edit", `adding ${label}`, null), async () => {
-        const out = addPart(fresh, input);
-        const saved = await this.deps.songs.save(out.song);
-        this.publish(saved);
-        return { ...out, song: saved };
+        const { part, occurrences } = planAddPart(fresh, input);
+        const saved = await this.commit(fresh.id, [{ type: "part.added", part, occurrences, step }]);
+        return { song: saved, part, slotIds: saved.plan.slots.filter((s) => s.partId === part.id).map((s) => s.id) };
       });
       if (added.slotIds.length === 0) return { song: added.song, part: added.part, failedSlotIds: [] };
       const n = added.slotIds.length;
       const searched = await this.withActivity(activity("resolve", `searching Splice for ${n} slot${n === 1 ? "" : "s"}`, 0), (update) =>
-        this.searchSlots(added.song, signal, update, added.slotIds),
+        this.searchSlots(added.song, signal, update, added.slotIds, step),
       );
       return { song: searched.song, part: added.part, failedSlotIds: searched.failedSlotIds };
     });
@@ -465,7 +475,7 @@ export class SongService {
 
   /**
    * The paid step: download every pending pick, one credit per distinct new
-   * asset. Each file that lands is saved and published before the next one
+   * asset. Each file that lands is recorded and published before the next one
    * starts, so a dropped connection loses nothing already paid for, and is put
    * into Live right away, so the set fills in as the sounds arrive. Partial
    * failure is not an error: read `failed`.
@@ -480,18 +490,20 @@ export class SongService {
             dir: this.deps.downloadsDir,
             log: this.deps.log,
             signal,
-            onProgress: async (s) => {
-              this.publish(await this.deps.songs.save(s));
+            onProgress: async (s, got) => {
+              // The up-front call with nothing downloaded: the overlay already knows every file on disk.
+              if (!got) return;
+              const saved = await this.commit(s.id, [{ type: "slot.downloaded", soundUuid: got.uuid, fileName: got.fileName, localPath: got.localPath }]);
               try {
                 // `runArrange`, not `arrange`: this song's turn is already held, and the drummer
                 // wants one line about the download, not one per file. No activity update either:
                 // the credits being spent are what the bar is counting, not the Live steps.
-                const arranged = await this.runArrange(s, signal);
+                const arranged = await this.runArrange(saved, signal);
                 for (const f of arranged.failed) this.deps.log.warn(`arranging after download: ${describeStep(f.step)} failed: ${f.error}`);
                 return arranged.song;
               } catch (err) {
                 this.deps.log.warn(`arranging after download failed: ${err instanceof Error ? err.message : String(err)}`);
-                return s;
+                return saved;
               }
             },
             onStatus: (progress) => {
@@ -522,7 +534,9 @@ export class SongService {
       can: await this.deps.ableton.capabilities({ userPrompt: song.request.text }),
       // A clip is deleted only if it plays a file mate downloaded, on top of carrying the `[mate]` name.
       isMateFile: underDir(this.deps.downloadsDir),
-      onProgress: async (s) => this.publish(await this.deps.songs.save(s)),
+      // Bookkeeping, not steps: what Live now holds is a fact, and the overlay puts it on the song.
+      onTrackCreated: (partId, liveName) => this.commit(song.id, [{ type: "track.arranged", partId, liveName }]),
+      onTrackDeleted: (liveName) => this.commit(song.id, [{ type: "track.deleted", liveName }]),
       onSnapshot: (daw) => this.deps.store.setDaw(daw),
       // Every step is one call into Live, so this is the only honest progress there is: how far
       // through the steps this round found. Later rounds are short, so the bar can go back.
@@ -579,19 +593,24 @@ export class SongService {
 
   // ---- undo ---------------------------------------------------------------
 
-  /** Take back the last recorded step on this song. @throws NothingToUndoError */
+  /** Take back the last step on this song. @throws NothingToUndoError */
   undo(song: Song, requestId?: string): Promise<UndoOutcome> {
     return this.restore(song, "undo", requestId);
   }
 
-  /** Put back the last step undone. Any recorded step in between has cleared it. @throws NothingToRedoError */
+  /** Put back the last step undone. Any step recorded in between has cleared it. @throws NothingToRedoError */
   redo(song: Song, requestId?: string): Promise<UndoOutcome> {
     return this.restore(song, "redo", requestId);
   }
 
   /** The stacks as the app shows them, for any saved song. */
   history(songId: string): Promise<SongHistory> {
-    return this.deps.history.history(songId);
+    return this.deps.songs.history(songId);
+  }
+
+  /** Every line of a song's log, oldest first: the truth its projection is rebuilt from. */
+  log(songId: string): Promise<SongLogEntry[]> {
+    return this.deps.songs.log(songId);
   }
 
   /**
@@ -603,7 +622,7 @@ export class SongService {
     const id = songId ?? this.deps.store.getSong()?.id;
     if (id === undefined) return;
     try {
-      const history = await this.deps.history.history(id);
+      const history = await this.deps.songs.history(id);
       // Re-checked after the read: the active song may have moved on while the file was loading.
       if (this.deps.store.getSong()?.id === id) this.deps.store.setSongHistory(history);
     } catch (err) {
@@ -612,29 +631,26 @@ export class SongService {
   }
 
   /**
-   * Both directions of undo are the same move: the top of one stack, carried
-   * forward onto the song as it is now, saved, and the current song pushed onto
-   * the other stack. The label is peeked before the activity opens so the
-   * spinner can say what is being undone; the check inside the hold is the one
-   * that counts.
+   * Both directions of undo are one `song.reverted` line: the fold moves the
+   * pointer over its live list and rebuilds the plan, with the Live and disk
+   * bookkeeping laid back over it. The label is peeked before the activity
+   * opens so the spinner can say what is being undone; the target is read again
+   * inside the hold, which is the read that counts.
    */
   private async restore(song: Song, direction: "undo" | "redo", requestId?: string): Promise<UndoOutcome> {
     const nothing = () => (direction === "undo" ? new NothingToUndoError() : new NothingToRedoError());
-    const peek = (await this.deps.history.load(song.id))[direction].at(-1);
+    const top = (state: Awaited<ReturnType<SongStore["state"]>>) => (direction === "undo" ? state.live.at(-1) : state.redo.at(-1));
+    const peek = top(await this.deps.songs.state(song.id));
     if (!peek) throw nothing();
     const message = `${direction === "undo" ? "undoing" : "redoing"}: ${peek.label}`;
     return this.withActivity({ kind: "edit", request: song.request.text, message, fraction: null, ...(requestId ? { requestId } : {}) }, () =>
       this.queue(song, async (fresh) => {
-        const top = (await this.deps.history.load(fresh.id))[direction].at(-1);
-        if (!top) throw nothing();
-        // Saved first: a history write that fails is logged and the stacks move anyway, so the
-        // song on disk is the thing that must not be left half done.
-        const saved = await this.deps.songs.save(carryForward(top.song, fresh));
-        const at = this.deps.now();
-        await (direction === "undo" ? this.deps.history.undo(fresh.id, fresh, at) : this.deps.history.redo(fresh.id, fresh, at));
-        this.publish(saved);
-        await this.announceHistory(fresh.id);
-        return { song: saved, label: top.label };
+        const state = await this.deps.songs.state(fresh.id);
+        const step = top(state);
+        const toSeq = direction === "undo" ? undoTarget(state) : redoTarget(state);
+        if (!step || toSeq === null) throw nothing();
+        const saved = await this.commit(fresh.id, [{ type: "song.reverted", toSeq }]);
+        return { song: saved, label: step.label };
       }),
     );
   }
@@ -647,32 +663,21 @@ export class SongService {
    */
   private edit(song: Song, label: string, requestId: string | undefined, fn: (fresh: Song) => Promise<Song>): Promise<Song> {
     return this.withActivity({ kind: "edit", request: song.request.text, message: label, fraction: null, ...(requestId ? { requestId } : {}) }, () =>
-      this.recorded(song, label, fn),
+      this.queue(song, fn),
     );
   }
 
   /**
-   * One undo step around one service call: `fn` runs on the latest saved song,
-   * behind anything already running for it, and the song as it was goes on the
-   * stack afterwards **iff** the plan changed — judged by `undoKey`, so a search
-   * that found the same sounds or a placement already set pushes nothing. The
-   * after side is read back from disk rather than taken from `fn`'s answer,
-   * because a search that aborted half way has saved some slots and then
-   * thrown, and those are the drummer's to take back too.
+   * The one write. Append to the song's log, publish the projection, and — when
+   * it is the active song — announce the stacks the fold now derives. A batch
+   * the fold answers with nothing new appends nothing, and this still publishes:
+   * the app's picture is refreshed either way.
    */
-  private recorded<T>(song: Song, label: string, fn: (fresh: Song) => Promise<T>): Promise<T> {
-    return this.queue(song, async (fresh) => {
-      const before = undoKey(fresh);
-      try {
-        return await fn(fresh);
-      } finally {
-        const after = (await this.deps.songs.get(fresh.id)) ?? fresh;
-        if (undoKey(after) !== before) {
-          await this.deps.history.push(fresh.id, label, fresh, this.deps.now());
-          await this.announceHistory(fresh.id);
-        }
-      }
-    });
+  private async commit(id: string, events: readonly SongEvent[]): Promise<Song> {
+    const song = await this.deps.songs.append(id, events);
+    this.publish(song);
+    if (this.deps.store.getSong()?.id === id) this.deps.store.setSongHistory(await this.deps.songs.history(id));
+    return song;
   }
 
   /** Push an updated song to the app, but only if it is the active one: never activate a library song by side effect. */

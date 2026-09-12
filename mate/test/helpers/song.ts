@@ -8,6 +8,8 @@ import { ScriptedBriefer, defaultBrief } from "../../src/songwriting/briefer/scr
 import type { BriefInput } from "../../src/songwriting/briefer/types.ts";
 import { ScriptedRecipeWriter } from "../../src/songwriting/recipe-writer/scripted.ts";
 import { composeSong } from "../../src/songwriting/compose.ts";
+import { newId } from "../../src/core/commands.ts";
+import type { SongStore } from "../../src/core/songs.ts";
 
 /** A small funk library, enough for the pickers to have something to choose. */
 export function fixtureTemplate(over: Partial<Template> = {}): Template {
@@ -86,4 +88,9 @@ export async function fixtureSong(over: Partial<Song> = {}, briefer: ScriptedBri
     signal: new AbortController().signal,
   });
   return { ...song, ...over };
+}
+
+/** Open a song's log with the song as its first line, the way a compose does. What `songs.save(song)` used to be in a test. */
+export function openSong(store: Pick<SongStore, "append">, song: Song): Promise<Song> {
+  return store.append(song.id, [{ type: "song.composed", song, step: newId("step") }], song.createdAt);
 }

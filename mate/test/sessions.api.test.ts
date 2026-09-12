@@ -57,7 +57,7 @@ async function build() {
   const now = () => (clock as ManualClock).now();
   const events = new EventBus<MateEvent>();
   const store = new StateStore(events);
-  const songs = new SongStore({ dir: join(dir, "songs") });
+  const songs = new SongStore({ dir: join(dir, "songs"), now });
   const sessionStore = new SessionStore({ dir: join(dir, "sessions"), now, log: silentLogger });
   const session = await sessionStore.openCurrent();
   await restoreStore({ store, entries: session.entries, songs, log: silentLogger });

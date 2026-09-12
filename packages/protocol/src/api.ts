@@ -9,6 +9,7 @@ import { BanRecordSchema } from "./bans.ts";
 import { BanLibrarySchema } from "./ban-log.ts";
 import { BandLibrarySchema } from "./band-log.ts";
 import { SongSchema } from "./songs.ts";
+import { SongLogEntrySchema } from "./song-log.ts";
 import { SessionSummarySchema } from "./sessions.ts";
 
 export const HealthResponseSchema = z.object({ ok: z.literal(true), uptimeMs: z.number() });
@@ -239,6 +240,10 @@ export type ArrangeSongResponse = z.infer<typeof ArrangeSongResponseSchema>;
 /** Body of `GET /songs/:id/history`: the same shape the SSE `song.history` event carries. */
 export const SongHistoryResponseSchema = z.object({ history: SongHistorySchema });
 export type SongHistoryResponse = z.infer<typeof SongHistoryResponseSchema>;
+
+/** Body of `GET /songs/:id/log`: every line of the song's log, oldest first. The truth the projection is rebuilt from. */
+export const SongLogResponseSchema = z.object({ entries: z.array(SongLogEntrySchema) });
+export type SongLogResponse = z.infer<typeof SongLogResponseSchema>;
 
 /**
  * Response of `POST /songs/:id/undo` and `/redo`: the song as restored and

@@ -1,5 +1,7 @@
-import { formLabels, parseForm } from "@aibleton/protocol";
-import type { Band, BandPart, SongBrief, Template } from "@aibleton/protocol";
+import type { Band, BandPart } from "./bands.ts";
+import { formLabels, parseForm } from "./form.ts";
+import type { SongBrief } from "./songs.ts";
+import type { Template } from "./templates.ts";
 
 /**
  * Who plays in each occurrence of the form. The brief may say (its

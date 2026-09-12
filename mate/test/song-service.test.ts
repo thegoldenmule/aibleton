@@ -235,10 +235,8 @@ describe("SongService.removePart", () => {
     const [first, second] = composed.plan.tracks;
     if (!first || !second) throw new Error("the fixture band has at least two parts");
     // As if arranged once: the first part has a track in Live, the second never got one.
-    const arranged = await h.songs.save({
-      ...composed,
-      plan: { ...composed.plan, tracks: composed.plan.tracks.map((t) => (t.partId === first.partId ? { ...t, liveName: `${t.name} [mate]` } : t)) },
-    });
+    const arranged = await h.songs.append(composed.id, [{ type: "track.arranged", partId: first.partId, liveName: `${first.name} [mate]` }]);
+    expect(arranged.plan.tracks.find((t) => t.partId === first.partId)?.liveName).toBe(`${first.name} [mate]`);
 
     const withoutFirst = await h.service.removePart(arranged, first.partId);
     expect(withoutFirst.plan.tracks.some((t) => t.partId === first.partId)).toBe(false);
@@ -303,32 +301,43 @@ describe("SongService undo", () => {
     return { undo: s.undo.map((e) => e.label), redo: s.redo.map((e) => e.label) };
   };
 
-  test("compose records nothing; a pick and a placement are a step each, undone newest first and redone in order", async () => {
+  test("compose records nothing: the opening and its search are the floor, not a step", async () => {
     const h = await ready();
     const { song } = await h.service.compose({ text: "funky", signal: never });
     expect(await h.service.history(song.id)).toEqual({ songId: song.id, undo: [], redo: [] });
+    const state = await h.songs.state(song.id);
+    expect(state.live).toEqual([]);
+    // The opening line plus one line per slot searched, all under one step: undoing everything returns the searched song.
+    expect(state.floor).toHaveLength(song.plan.slots.length);
+    expect(state.floorSeq).toBe(1 + song.plan.slots.length);
+    await expect(h.service.undo(song)).rejects.toBeInstanceOf(NothingToUndoError);
+  });
+
+  test("a pick and a placement are a step each, undone newest first and redone in order", async () => {
+    const h = await ready();
+    const { song } = await h.service.compose({ text: "funky", signal: never });
     const slot = song.plan.slots[0]!;
     const other = slot.candidates.find((c) => c.uuid !== slot.pickedUuid)!;
     const picked = await h.service.pick(song, slot.id, other.uuid);
     const rested = await h.service.setPlacement(picked, "bass-p", 1, false);
-    expect(await labels(h, song.id)).toEqual({ undo: [`choosing a sound for ${slot.id}`, "resting bass-p in 2"], redo: [] });
+    expect(await labels(h, song.id)).toEqual({ undo: [`picked ${other.fileName} for ${slot.id}`, "rested bass-p in 2"], redo: [] });
 
     const first = await h.service.undo(rested);
-    expect(first.label).toBe("resting bass-p in 2");
+    expect(first.label).toBe("rested bass-p in 2");
     expect(first.song).toEqual(picked);
     // Saved and published like any edit.
     expect(await h.songs.get(song.id)).toEqual(picked);
     expect(h.store.getSong()).toEqual(picked);
     const second = await h.service.undo(first.song);
-    expect(second.label).toBe(`choosing a sound for ${slot.id}`);
+    expect(second.label).toBe(`picked ${other.fileName} for ${slot.id}`);
     expect(second.song).toEqual(song);
-    expect(await labels(h, song.id)).toEqual({ undo: [], redo: ["resting bass-p in 2", `choosing a sound for ${slot.id}`] });
+    expect(await labels(h, song.id)).toEqual({ undo: [], redo: ["rested bass-p in 2", `picked ${other.fileName} for ${slot.id}`] });
     await expect(h.service.undo(second.song)).rejects.toBeInstanceOf(NothingToUndoError);
 
     const redone = await h.service.redo(second.song);
-    expect(redone.label).toBe(`choosing a sound for ${slot.id}`);
+    expect(redone.label).toBe(`picked ${other.fileName} for ${slot.id}`);
     expect(redone.song).toEqual(picked);
-    expect(await labels(h, song.id)).toEqual({ undo: [`choosing a sound for ${slot.id}`], redo: ["resting bass-p in 2"] });
+    expect(await labels(h, song.id)).toEqual({ undo: [`picked ${other.fileName} for ${slot.id}`], redo: ["rested bass-p in 2"] });
     // A new step forgets the redo side.
     await h.service.setPlacement(redone.song, "drums-kit", 0, false);
     expect((await labels(h, song.id)).redo).toEqual([]);
@@ -353,7 +362,7 @@ describe("SongService undo", () => {
 
     const { song: again } = await h.service.resolve(song, never);
     expect(again.plan.slots.find((s) => s.id === slot.id)!.pickedUuid).not.toBe(pick.uuid);
-    expect((await labels(h, song.id)).undo).toEqual(["searching Splice for every slot"]);
+    expect((await labels(h, song.id)).undo).toEqual([expect.stringMatching(/^searched \d+ slots?$/)]);
     const { song: back } = await h.service.undo(again);
     expect(back.plan.slots.find((s) => s.id === slot.id)!.pickedUuid).toBe(pick.uuid);
   });
@@ -364,7 +373,7 @@ describe("SongService undo", () => {
     // This is the call that would deadlock if the search queued behind the edit's own hold.
     const out = await h.service.addPart(song, { role: "keys", name: "Rhodes", brief: "warm rhodes chords", occurrences: [1, 3] }, never);
     expect(out.song.plan.slots.find((s) => s.id === "keys-rhodes:b")!.candidates.length).toBeGreaterThan(0);
-    expect(await labels(h, song.id)).toEqual({ undo: ["adding Rhodes (keys)"], redo: [] });
+    expect(await labels(h, song.id)).toEqual({ undo: ["added Rhodes (keys)"], redo: [] });
 
     const { song: back } = await h.service.undo(out.song);
     expect(back).toEqual(song);
@@ -376,10 +385,7 @@ describe("SongService undo", () => {
   test("undoing a removal gives the part back the Live track it still has, while that track is retired", async () => {
     const h = await ready();
     const composed = (await h.service.compose({ text: "funky", signal: never })).song;
-    const arranged = await h.songs.save({
-      ...composed,
-      plan: { ...composed.plan, tracks: composed.plan.tracks.map((t) => (t.partId === "guitar-strat" ? { ...t, liveName: "strat [mate]" } : t)) },
-    });
+    const arranged = await h.songs.append(composed.id, [{ type: "track.arranged", partId: "guitar-strat", liveName: "strat [mate]" }]);
     const without = await h.service.removePart(arranged, "guitar-strat");
     expect(without.plan.retiredTracks).toEqual(["strat [mate]"]);
 
@@ -396,7 +402,7 @@ describe("SongService undo", () => {
     expect(got.downloaded.length).toBeGreaterThan(0);
     const built = await h.service.arrange(got.song, never);
     expect(built.song.plan.tracks.every((t) => t.liveName !== null)).toBe(true);
-    expect((await labels(h, song.id)).undo).toEqual(["resting bass-p in 2"]);
+    expect((await labels(h, song.id)).undo).toEqual(["rested bass-p in 2"]);
 
     const { song: back } = await h.service.undo(built.song);
     expect(back.plan.placements).toEqual(song.plan.placements);
@@ -423,7 +429,7 @@ describe("SongService undo", () => {
 
     fake.release();
     const [, undone] = await Promise.all([searching, undoing]);
-    expect(undone.label).toBe(`choosing a sound for ${slot.id}`);
+    expect(undone.label).toBe(`picked ${other.fileName} for ${slot.id}`);
     expect(h.store.getSong()!.plan.slots[0]!.pickedUuid).toBe(slot.pickedUuid);
   });
 
@@ -436,7 +442,7 @@ describe("SongService undo", () => {
     const second = songServiceHarness({ dir });
     const active = await second.service.activate(song.id);
     await until(() => second.store.getSongHistory() !== null);
-    expect(second.store.getSongHistory()?.undo.map((e) => e.label)).toEqual(["resting bass-p in 2"]);
+    expect(second.store.getSongHistory()?.undo.map((e) => e.label)).toEqual(["rested bass-p in 2"]);
     const { song: back } = await second.service.undo(active!);
     expect(back.plan.placements).toEqual(song.plan.placements);
   });
@@ -448,7 +454,7 @@ describe("SongService undo", () => {
     expect(h.store.getSongHistory()).toEqual({ songId: song.id, undo: [], redo: [] });
 
     await h.service.setPlacement(song, "bass-p", 1, false);
-    expect(h.events.ofType("song.history").at(-1)?.history.undo.map((e) => e.label)).toEqual(["resting bass-p in 2"]);
+    expect(h.events.ofType("song.history").at(-1)?.history.undo.map((e) => e.label)).toEqual(["rested bass-p in 2"]);
     expect(h.store.snapshot().songHistory?.undo).toHaveLength(1);
 
     h.service.clearActive();
@@ -459,7 +465,7 @@ describe("SongService undo", () => {
 
     await h.service.activate(song.id);
     await until(() => h.store.getSongHistory() !== null);
-    expect(h.store.getSongHistory()?.undo.map((e) => e.label)).toEqual(["resting bass-p in 2", "resting drums-kit in 1"]);
+    expect(h.store.getSongHistory()?.undo.map((e) => e.label)).toEqual(["rested bass-p in 2", "rested drums-kit in 1"]);
   });
 
   test("deleting a song drops its stack", async () => {

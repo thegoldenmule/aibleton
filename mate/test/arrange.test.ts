@@ -22,14 +22,16 @@ async function songOnDisk(partIds: string[] = ["drums-kit", "bass-p", "guitar-st
 }
 
 function deps(live: InMemoryAbletonAdapter, over: Partial<Parameters<typeof arrangeSong>[1]> = {}) {
-  const progress: Song[] = [];
+  /** Every bookkeeping callback, in order: `["created", partId, liveName]` or `["deleted", liveName]`. */
+  const progress: string[][] = [];
   const snapshots: number[] = [];
   return {
     deps: {
       ableton: live,
       log: silentLogger,
       signal: new AbortController().signal,
-      onProgress: async (s: Song) => void progress.push(s),
+      onTrackCreated: async (partId: string, liveName: string) => void progress.push(["created", partId, liveName]),
+      onTrackDeleted: async (liveName: string) => void progress.push(["deleted", liveName]),
       onSnapshot: () => void snapshots.push(1),
       userPrompt: "play something funky",
       ...over,
@@ -51,7 +53,11 @@ describe("arrangeSong", () => {
     expect(fullyArranged(out.status)).toBe(true);
     expect(out.song.plan.tracks.map((t) => t.liveName)).toEqual(["kit [mate]", "p bass [mate]", "strat [mate]"]);
     // Track names land on the song as they are created, so a crash mid-way loses nothing.
-    expect(progress.map((s) => s.plan.tracks.filter((t) => t.liveName).length)).toEqual([1, 2, 3]);
+    expect(progress).toEqual([
+      ["created", "drums-kit", "kit [mate]"],
+      ["created", "bass-p", "p bass [mate]"],
+      ["created", "guitar-strat", "strat [mate]"],
+    ]);
 
     const snap = await live.getSnapshot();
     expect(snap.transport.tempo).toBe(song.plan.bpm);
@@ -216,7 +222,8 @@ describe("arrangeSong", () => {
     expect(types.indexOf("deleteTrack")).toBeLessThan(types.indexOf("importClip"));
     expect(live.calls.filter((c) => c.method === "deleteTrack").map((c) => c.args)).toEqual([[4]]);
     expect(out.song.plan.retiredTracks).toEqual([]);
-    expect(progress.some((s) => s.plan.retiredTracks.length === 0 && s.plan.tracks.some((t) => t.liveName))).toBe(true);
+    expect(progress.filter((p) => p[0] === "deleted")).toEqual([["deleted", "old keys [mate]"]]);
+    expect(progress.filter((p) => p[0] === "created")).toHaveLength(3);
     const snap = await live.getSnapshot();
     expect(snap.tracks.map((t) => t.name).slice(4)).toEqual(["kit [mate]", "p bass [mate]", "strat [mate]"]);
     expect(out.status.tracks.map((t) => [t.index, t.state])).toEqual([

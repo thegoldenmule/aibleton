@@ -1,6 +1,9 @@
-import { LOOP_BARS, SongPlanSchema, beatsPerBar, keyName, parseForm, sampleSlotId } from "@aibleton/protocol";
-import type { Band, BandPart, LoopBars, Placement, SampleSlot, SongBrief, SongOccurrence, SongPlan, SongTrack, Template } from "@aibleton/protocol";
-import { songLineup } from "./lineup.ts";
+import type { Band, BandPart } from "./bands.ts";
+import { parseForm } from "./form.ts";
+import { songLineup } from "./song-lineup.ts";
+import { LOOP_BARS, SongPlanSchema, beatsPerBar, keyName, sampleSlotId } from "./songs.ts";
+import type { LoopBars, Placement, SampleSlot, SongBrief, SongOccurrence, SongPlan, SongTrack } from "./songs.ts";
+import type { Template } from "./templates.ts";
 
 /** Loop length used for a part the brief says nothing about. */
 export const DEFAULT_LOOP_BARS: LoopBars = 4;

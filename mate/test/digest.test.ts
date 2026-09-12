@@ -4,7 +4,7 @@ import { silentLogger } from "../src/log.ts";
 import { FixtureSpliceAdapter } from "../src/ports/splice/stub.ts";
 import { songDigest } from "../src/songwriting/digest.ts";
 import { resolveSong } from "../src/songwriting/resolve.ts";
-import { addPart, setPlacement } from "../src/songwriting/edit.ts";
+import { addPart, setPlacement } from "@aibleton/protocol";
 import { fixtureSong } from "./helpers/song.ts";
 
 /** The fixture song with every slot searched, so candidates and picks are real. */

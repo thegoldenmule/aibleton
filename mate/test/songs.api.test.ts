@@ -10,6 +10,7 @@ import {
   DownloadSongResponseSchema,
   ResolveSongResponseSchema,
   SongHistoryResponseSchema,
+  SongLogResponseSchema,
   SongListResponseSchema,
   SongResponseSchema,
   StateResponseSchema,
@@ -21,7 +22,6 @@ import type { Activity, MateEvent, Song } from "@aibleton/protocol";
 import { createApp } from "../src/api/server.ts";
 import { ManualClock } from "../src/core/clock.ts";
 import { EventBus } from "../src/core/events.ts";
-import { SongHistoryStore } from "../src/core/song-history.ts";
 import { SongStore } from "../src/core/songs.ts";
 import { StateStore } from "../src/core/state.ts";
 import { loadConfig } from "../src/config.ts";
@@ -36,7 +36,7 @@ import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
 import { ScriptedRecipeWriter } from "../src/songwriting/recipe-writer/index.ts";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { banLibrary, bandLibrary, recipeBook, templateLibrary } from "./helpers/library.ts";
-import { fixtureBand, fixtureTemplate } from "./helpers/song.ts";
+import { fixtureBand, fixtureTemplate, openSong } from "./helpers/song.ts";
 
 const idleIntelligence: Intelligence = {
   start() {},
@@ -65,7 +65,7 @@ async function build(
   const store = new StateStore(events);
   const templates = templateLibrary(join(dir, "templates"), { now: () => clock.now(), log: silentLogger });
   const bands = bandLibrary(join(dir, "bands"), { now: () => clock.now(), log: silentLogger });
-  const songs = new SongStore({ dir: join(dir, "songs") });
+  const songs = new SongStore({ dir: join(dir, "songs"), now: () => clock.now() });
   const briefer = opts.briefer ?? new ScriptedBriefer();
   const writer = opts.writer ?? new ScriptedRecipeWriter();
   const recipes = recipeBook(dir, { writer, now: () => clock.now() });
@@ -77,10 +77,8 @@ async function build(
     await bands.save(fixtureBand());
   }
   const config = loadConfig({ MATE_DOWNLOADS_DIR: join(dir, "downloads") });
-  const history = new SongHistoryStore({ dir: join(dir, "songs", "history"), log: silentLogger });
   const service = new SongService({
     songs,
-    history,
     templates,
     bands,
     briefer,
@@ -106,7 +104,7 @@ async function build(
     startedAt: 0,
     now: () => clock.now(),
   });
-  return { app, service, store, events, songs, history, templates, bands, briefer, writer, recipes, clock, splice, ableton, downloadsDir: config.downloadsDir };
+  return { app, service, store, events, songs, templates, bands, briefer, writer, recipes, clock, splice, ableton, downloadsDir: config.downloadsDir };
 }
 
 type App = Awaited<ReturnType<typeof build>>["app"];
@@ -419,9 +417,9 @@ describe("POST /songs/:id/resolve, /pick and /download", () => {
     }
     expect(await h.songs.get(active.id)).toEqual(body.song);
     expect(h.store.getSong()).toEqual(body.song);
-    // One publish as each slot lands, plus the final one.
+    // One publish as each slot lands; nothing more at the end, since every slot was already recorded.
     const afterActive = h.events.ofType("song.changed").length;
-    expect(afterActive).toBe(before + active.plan.slots.length + 1);
+    expect(afterActive).toBe(before + active.plan.slots.length);
     expect(StateResponseSchema.safeParse(h.store.snapshot()).success).toBe(true);
 
     const lib = await post(h.app, `/songs/${library.id}/resolve`);
@@ -644,23 +642,44 @@ describe("POST /songs/:id/undo, /redo and GET /songs/:id/history", () => {
       ).json(),
     ).song;
     const { history } = SongHistoryResponseSchema.parse(await (await h.app.request(`/songs/${song.id}/history`)).json());
-    expect(history).toEqual({ songId: song.id, undo: [{ at: 1_000, label: "resting drums-kit in 1" }], redo: [] });
+    expect(history).toEqual({ songId: song.id, undo: [{ at: 1_000, label: "rested drums-kit in 1" }], redo: [] });
     // The same picture in GET /state and on the wire, because the fold is shared.
     expect(StateResponseSchema.parse(await (await h.app.request("/state")).json()).songHistory).toEqual(history);
     expect(h.events.ofType("song.history").at(-1)?.history).toEqual(history);
 
     const undone = UndoSongResponseSchema.parse(await (await post(h.app, `/songs/${song.id}/undo`)).json());
-    expect(undone.label).toBe("resting drums-kit in 1");
+    expect(undone.label).toBe("rested drums-kit in 1");
     expect(undone.song.plan.placements).toEqual(song.plan.placements);
     expect(await h.songs.get(song.id)).toEqual(undone.song);
     expect(h.store.getSong()).toEqual(undone.song);
-    expect(h.store.getSongHistory()).toEqual({ songId: song.id, undo: [], redo: [{ at: 1_000, label: "resting drums-kit in 1" }] });
+    expect(h.store.getSongHistory()).toEqual({ songId: song.id, undo: [], redo: [{ at: 1_000, label: "rested drums-kit in 1" }] });
 
     const redone = UndoSongResponseSchema.parse(await (await post(h.app, `/songs/${song.id}/redo`)).json());
-    expect(redone.label).toBe("resting drums-kit in 1");
+    expect(redone.label).toBe("rested drums-kit in 1");
     expect(redone.song).toEqual(rested);
     expect((await post(h.app, `/songs/${song.id}/redo`)).status).toBe(409);
     expect(h.store.getActivity()).toBeNull();
+  });
+
+  test("GET /songs/:id/log answers every line of the song's log, oldest first, and 404 for no song", async () => {
+    const h = await build();
+    const song = SongResponseSchema.parse(await (await post(h.app, "/songs/compose", { text: "funk" })).json()).song;
+    await h.app.request(`/songs/${song.id}/placements`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ partId: "drums-kit", occurrence: 0, plays: false }),
+    });
+    await post(h.app, `/songs/${song.id}/undo`);
+    const res = await h.app.request(`/songs/${song.id}/log`);
+    expect(res.status).toBe(200);
+    const { entries } = SongLogResponseSchema.parse(await res.json());
+    expect(entries.map((e) => e.seq)).toEqual(entries.map((_, i) => i + 1));
+    expect(entries[0]?.event.type).toBe("song.composed");
+    const types = entries.map((e) => e.event.type);
+    expect(types.filter((t) => t === "slot.resolved")).toHaveLength(song.plan.slots.length);
+    expect(types.slice(-2)).toEqual(["placement.set", "song.reverted"]);
+    expect((await h.app.request("/songs/nope/log")).status).toBe(404);
+    expect((await h.app.request("/songs/a.b/log")).status).toBe(400);
   });
 });
 
@@ -773,7 +792,7 @@ describe("POST /songs/:id/arrange", () => {
     // A fresh set: the drummer opened another Live project.
     const fresh = new InMemoryAbletonAdapter();
     const h2 = await build({ ableton: fresh });
-    await h2.songs.save(song);
+    await openSong(h2.songs, song);
     const res = await post(h2.app, `/songs/${song.id}/arrange`);
     const body = ArrangeSongResponseSchema.parse(await res.json());
     expect(body.failed).toEqual([]);
