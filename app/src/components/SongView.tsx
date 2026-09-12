@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { bannedPicks, dawStatus, formTotalBars, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type BanRecord, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
+import { bannedPicks, dawStatus, formTotalBars, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type AddPartRequest, type BanRecord, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
 import { shortName } from "../lib/format";
 import { CandidateList } from "./CandidateList";
 import { FormStrip } from "./FormStrip";
@@ -16,6 +16,8 @@ interface Props {
   resolving: boolean;
   downloading: boolean;
   arranging: boolean;
+  /** True while mate is changing the plan: a part coming in, going out or moving. */
+  editing: boolean;
   downloadProgress: DownloadProgress | null;
   /** The clips the drummer has clicked for the bandmate, in click order; the candidates shown are the last one's slot. */
   selection: readonly ClipRef[];
@@ -29,6 +31,8 @@ interface Props {
   onPick: (slotId: string, soundUuid: string) => Promise<void>;
   onDownload: () => Promise<void>;
   onArrange: () => Promise<void>;
+  /** Brings a new player into the song; rejects when mate refused, so the row keeps what was typed. */
+  onAddPart: (body: AddPartRequest) => Promise<void>;
   onRemoveTrack: (partId: string) => Promise<void>;
   /** Brings a part in for one occurrence of the form, or rests it. */
   onSetPlaying: (partId: string, occurrence: number, plays: boolean) => Promise<void>;
@@ -49,6 +53,7 @@ export function SongView({
   resolving,
   downloading,
   arranging,
+  editing,
   downloadProgress,
   selection,
   bans,
@@ -59,6 +64,7 @@ export function SongView({
   onPick,
   onDownload,
   onArrange,
+  onAddPart,
   onRemoveTrack,
   onSetPlaying,
 }: Props) {
@@ -70,7 +76,7 @@ export function SongView({
   const hasCandidates = plan.slots.some((s) => s.candidates.length > 0);
   const picked = plan.slots.filter((s) => s.pickedUuid !== null).length;
   const onDisk = plan.slots.filter(slotDownloaded).length;
-  const busy = resolving || downloading || arranging;
+  const busy = resolving || downloading || arranging || editing;
   const daw = dawStatus(song, session);
   const tracksInLive = daw.tracks.filter((t) => t.index !== null).length;
   const slotsInLive = daw.slots.filter((s) => s.state === "in-live").length;
@@ -231,6 +237,7 @@ export function SongView({
         onClearSelection={onClearSelection}
         busy={busy}
         resolving={resolving}
+        onAddPart={onAddPart}
         onRemoveTrack={(partId) => swallow(onRemoveTrack(partId))}
         onSetPlaying={(partId, occurrence, plays) => swallow(onSetPlaying(partId, occurrence, plays))}
       />
@@ -247,7 +254,7 @@ export function SongView({
       ) : null}
 
       <p className="shrink-0 text-[10px] text-muted/70">
-        {plan.slots.length} sample slots · {picked} picked · {onDisk} on disk · {slotsInLive} in Live · “?” no pick yet, “○” picked, “✓” on disk, “▶” in Live · click a clip to select it, shift-click for more, Esc clears
+        {plan.slots.length} sample slots · {picked} picked · {onDisk} on disk · {slotsInLive} in Live · “?” no pick yet, “○” picked, “✓” on disk, “▶” in Live · click a clip to select it, shift-click for more, Esc clears · “+ play” brings a part in, “rest” sits it out, the last row adds a part
       </p>
     </div>
   );

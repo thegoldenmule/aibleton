@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { clipRefKey, slotDownloaded, type ClipRef, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
+import { clipRefKey, ROLES, slotDownloaded, type AddPartRequest, type ClipRef, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
 import { letterClass } from "./FormStrip";
 import { roleClass } from "./BandRoster";
 import { shortName } from "../lib/format";
@@ -11,13 +11,13 @@ const HEADER_PX = 200;
 
 /**
  * The song as it will be arranged: one column per form occurrence, one row per
- * track, and in each cell the part x section slot looped to fill the occurrence.
+ * track, in each cell the part x section slot looped to fill the occurrence.
  * Clicking a clip selects it for the bandmate ("this"); shift- or meta-click
  * adds more ("these"); the grid itself or Escape clears. Clips of the same slot
- * light up fainter because a pick is per part x section, so a change to one is
- * a change to all of them. An empty cell is a rest, with a button to bring the
- * part in, and a clip has one to rest it. Scrolls horizontally on its own;
- * vertical scroll belongs to the session column, one scrollbar for the page.
+ * light up fainter: a pick is per part x section, so a change to one is a change
+ * to all. An empty cell is a rest with a button to bring the part in, a clip has
+ * one to rest it, and the dashed row under the tracks adds a part where the lineup
+ * rule puts it. Scrolls horizontally on its own; vertical scroll is the session column's.
  */
 export function SongArrangement({
   song,
@@ -28,6 +28,7 @@ export function SongArrangement({
   onClearSelection,
   busy,
   resolving,
+  onAddPart,
   onRemoveTrack,
   onSetPlaying,
 }: {
@@ -44,6 +45,8 @@ export function SongArrangement({
   busy: boolean;
   /** True while Splice is being searched: clips still without candidates pulse. */
   resolving: boolean;
+  /** Brings a new player into the song. Rejects when mate refused, so the row keeps what was typed. */
+  onAddPart: (body: AddPartRequest) => Promise<void>;
   /** Drops a part and all its clips, e.g. the drums when the drummer is the one playing. */
   onRemoveTrack: (partId: string) => void;
   /** Brings a part in for one occurrence, or rests it. */
@@ -51,7 +54,20 @@ export function SongArrangement({
 }) {
   const { plan } = song;
   const [confirmPartId, setConfirmPartId] = useState<string | null>(null);
+  const [newRole, setNewRole] = useState<string>(ROLES[0]);
+  const [newName, setNewName] = useState("");
+  // Guards the double click that lands before mate's `edit` activity has come back down the stream.
+  const [adding, setAdding] = useState(false);
   const canRemove = plan.tracks.length > 1;
+
+  const addPart = () => {
+    const name = newName.trim();
+    setAdding(true);
+    onAddPart({ role: newRole, ...(name ? { name } : {}) })
+      .then(() => setNewName(""))
+      .catch(() => undefined)
+      .finally(() => setAdding(false));
+  };
   const slotById = new Map(plan.slots.map((s) => [s.id, s]));
   const dawSlot = new Map(daw.slots.map((s) => [s.slotId, s]));
   const dawTrack = new Map(daw.tracks.map((t) => [t.partId, t]));
@@ -79,8 +95,8 @@ export function SongArrangement({
         if (e.key === "Escape") onClearSelection();
       }}
       onClick={(e) => {
-        // The grid itself, not a clip or one of the buttons on it: a click on nothing clears.
-        if (!(e.target as HTMLElement).closest("button, a, [data-clip]")) onClearSelection();
+        // The grid itself, not a clip, one of the buttons on it or the add-part form: a click on nothing clears.
+        if (!(e.target as HTMLElement).closest("button, a, [data-clip], [data-form]")) onClearSelection();
       }}
     >
       <div className="flex min-w-max flex-col gap-1.5">
@@ -200,6 +216,59 @@ export function SongArrangement({
             </div>
           );
         })}
+
+        {/* Footer: a new part. The right cell stays empty; once added, the part gets a row of its own above. */}
+        <form
+          data-form
+          className="grid gap-2"
+          style={{ gridTemplateColumns: `${HEADER_PX}px 1fr` }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!busy && !adding) addPart();
+          }}
+        >
+          <div className="flex flex-col gap-1.5 rounded-sm border border-dashed border-line/70 bg-panel-2/40 px-2 py-1.5">
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="add-part-role" className="text-[10px] uppercase tracking-wider text-muted">
+                add
+              </label>
+              <select
+                id="add-part-role"
+                value={newRole}
+                disabled={busy || adding}
+                onChange={(e) => setNewRole(e.target.value)}
+                className="min-w-0 flex-1 rounded-sm border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-xs outline-none focus:border-accent disabled:cursor-not-allowed disabled:opacity-40"
+                title="What the new part plays"
+              >
+                {ROLES.map((role) => (
+                  <option key={role} value={role}>
+                    {role}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                id="add-part-name"
+                value={newName}
+                disabled={busy || adding}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="name (Rhodes, shaker…)"
+                aria-label="Stage name for the new part, optional"
+                className="min-w-0 flex-1 rounded-sm border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-xs outline-none placeholder:text-muted/50 focus:border-accent disabled:cursor-not-allowed disabled:opacity-40"
+              />
+              <button
+                type="submit"
+                disabled={busy || adding}
+                className="rounded-sm border border-accent-2/60 px-1.5 py-0.5 text-[10px] font-medium text-accent-2 disabled:cursor-not-allowed disabled:opacity-40"
+                title="Bring this part into the song: a track at the end, a slot wherever the lineup puts it, and a free Splice search for those slots"
+              >
+                add part
+              </button>
+            </div>
+          </div>
+          <div />
+        </form>
       </div>
     </div>
   );

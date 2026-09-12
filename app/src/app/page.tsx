@@ -22,6 +22,7 @@ export default function SongPage() {
     resolveSounds,
     pickSound,
     downloadSounds,
+    addPart,
     removePart,
     setPlaying,
     buildInLive,
@@ -52,6 +53,8 @@ export default function SongPage() {
   const resolving = activity?.kind === "resolve";
   const downloading = activity?.kind === "download";
   const arranging = activity?.kind === "arrange";
+  // A part coming in, going out or changing where it plays: brief, but a second edit must wait for it.
+  const editing = activity?.kind === "edit";
 
   return (
     <WorkspacePanel
@@ -77,6 +80,7 @@ export default function SongPage() {
           resolving={resolving}
           downloading={downloading}
           arranging={arranging}
+          editing={editing}
           downloadProgress={downloadProgress}
           selection={clips}
           bans={bans}
@@ -92,6 +96,7 @@ export default function SongPage() {
           onPick={(slotId, soundUuid) => pickSound(song.id, slotId, soundUuid)}
           onDownload={() => downloadSounds(song.id)}
           onArrange={() => buildInLive(song.id)}
+          onAddPart={(body) => addPart(song.id, body)}
           onRemoveTrack={(partId) => removePart(song.id, partId)}
           onSetPlaying={(partId, occurrence, plays) => setPlaying(song.id, partId, occurrence, plays)}
         />

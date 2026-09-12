@@ -23,6 +23,7 @@ import {
   TemplateEventSchema,
   TemplateLibrarySchema,
   type Activity,
+  type AddPartRequest,
   type Band,
   type BanEvent,
   type BanRecord,
@@ -38,7 +39,7 @@ import {
   type TemplateEvent,
 } from "@aibleton/protocol";
 import { getState, mateUrl, postCommand } from "./mate";
-import { arrangeSong, clearActiveSong, downloadSong, pickSlot, removePart as removePartRequest, resolveSong, setPlacement } from "./songs";
+import { addPart as addPartRequest, arrangeSong, clearActiveSong, downloadSong, pickSlot, removePart as removePartRequest, resolveSong, setPlacement } from "./songs";
 
 export type Connection = "connecting" | "open" | "error";
 
@@ -117,6 +118,8 @@ export interface MateView {
   pickSound: (songId: string, slotId: string, soundUuid: string) => Promise<void>;
   /** Downloads every pending pick. The caller confirms the credit spend first. */
   downloadSounds: (songId: string) => Promise<void>;
+  /** Brings a new player into the song and searches Splice for its slots alone. */
+  addPart: (songId: string, body: AddPartRequest) => Promise<void>;
   /** Drops a part and everything it plays from the song. */
   removePart: (songId: string, partId: string) => Promise<void>;
   /** Brings a part in for one occurrence, or rests it. */
@@ -370,6 +373,20 @@ export function useMateState(): MateView {
     }
   }, []);
 
+  const addPart = useCallback(
+    async (songId: string, body: AddPartRequest) => {
+      try {
+        // Slots the search found nothing for come back as mate's own line in the conversation.
+        replaceSong(await addPartRequest(songId, body));
+        setLastError(null);
+      } catch (err) {
+        setLastError(err instanceof Error ? err.message : String(err));
+        throw err;
+      }
+    },
+    [replaceSong],
+  );
+
   const removePart = useCallback(
     async (songId: string, partId: string) => {
       try {
@@ -435,6 +452,7 @@ export function useMateState(): MateView {
     resolveSounds,
     pickSound,
     downloadSounds,
+    addPart,
     removePart,
     setPlaying,
     buildInLive,

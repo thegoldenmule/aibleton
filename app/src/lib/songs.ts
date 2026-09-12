@@ -1,11 +1,13 @@
 import {
   ActiveSongResponseSchema,
+  AddPartResponseSchema,
   ArrangeSongResponseSchema,
   DeleteSongResponseSchema,
   DownloadSongResponseSchema,
   ResolveSongResponseSchema,
   SongListResponseSchema,
   SongResponseSchema,
+  type AddPartRequest,
   type ArrangeSongResponse,
   type DownloadSongResponse,
   type PickSlotRequest,
@@ -63,6 +65,15 @@ export function arrangeSong(id: string): Promise<ArrangeSongResponse> {
 /** Brings a part in for one occurrence of the form, or rests it. */
 export async function setPlacement(id: string, body: SetPlacementRequest): Promise<Song> {
   const { song } = await request(`/songs/${encodeURIComponent(id)}/placements`, SongResponseSchema, { method: "PUT", body: JSON.stringify(body) });
+  return song;
+}
+
+/**
+ * Brings a new player into the song: a part on the band, a track at the end of the plan, and a
+ * free Splice search for its slots alone. Without `occurrences` the lineup rule decides where it plays.
+ */
+export async function addPart(id: string, body: AddPartRequest): Promise<Song> {
+  const { song } = await request(`/songs/${encodeURIComponent(id)}/parts`, AddPartResponseSchema, { method: "POST", body: JSON.stringify(body) });
   return song;
 }
 
