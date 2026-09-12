@@ -4,7 +4,9 @@ import { silentLogger } from "../src/log.ts";
 import { FixtureSpliceAdapter } from "../src/ports/splice/stub.ts";
 import type { Sound } from "../src/ports/splice/types.ts";
 import { ScriptedBriefer, defaultBrief } from "../src/songwriting/briefer/scripted.ts";
+import { isBannedPack } from "@aibleton/protocol";
 import {
+  BannedPackError,
   MAX_CANDIDATES,
   MAX_QUERIES_PER_SLOT,
   NotACandidateError,
@@ -19,7 +21,7 @@ import {
   soundBars,
 } from "../src/songwriting/resolve.ts";
 import { FakeSplice } from "./helpers/fakes.ts";
-import { denseArrangement, fixtureSong } from "./helpers/song.ts";
+import { denseArrangement, fixtureBan, fixtureSong } from "./helpers/song.ts";
 
 /** The fixture song briefed to C minor around 110 bpm, so scores are predictable. */
 const cMinorSong = () =>
@@ -312,6 +314,61 @@ describe("resolveSong with only", () => {
   });
 });
 
+describe("resolveSong with bans", () => {
+  const plain = { log: silentLogger, signal: new AbortController().signal };
+
+  test("a banned pack never becomes a candidate, and a pick from it is re-picked from what is left", async () => {
+    const song = await cMinorSong();
+    const first = (await resolveSong(song, { ...plain, splice: new FixtureSpliceAdapter() })).song;
+    const bass = slotOf(first, "bass-p:a");
+    const pick = bass.candidates.find((c) => c.uuid === bass.pickedUuid)!;
+    expect(pick.pack).not.toBe("");
+    const bans = [fixtureBan({ pack: pick.pack.toUpperCase() })];
+
+    const again = (await resolveSong(first, { ...plain, splice: new FixtureSpliceAdapter(), isBanned: (s) => isBannedPack(s.pack, bans) })).song;
+    for (const slot of again.plan.slots) {
+      expect(slot.candidates.some((c) => isBannedPack(c.pack, bans))).toBe(false);
+      expect(slot.candidates.length).toBeGreaterThan(0);
+    }
+    // The old pick was from the banned pack, so it is no longer in the list and the top of the new list takes over.
+    const rebass = slotOf(again, "bass-p:a");
+    expect(rebass.pickedUuid).not.toBe(pick.uuid);
+    expect(rebass.pickedUuid).toBe(rebass.candidates[0]!.uuid);
+  });
+
+  test("a pick from an unbanned pack survives the filter, since it is still in the list", async () => {
+    const song = await cMinorSong();
+    const first = (await resolveSong(song, { ...plain, splice: new FixtureSpliceAdapter() })).song;
+    const bass = slotOf(first, "bass-p:a");
+    const keep = bass.candidates[0]!;
+    const other = bass.candidates.find((c) => c.pack !== "" && c.pack !== keep.pack)!;
+    const bans = [fixtureBan({ pack: other.pack })];
+    const again = (await resolveSong(first, { ...plain, splice: new FixtureSpliceAdapter(), isBanned: (s) => isBannedPack(s.pack, bans) })).song;
+    expect(slotOf(again, "bass-p:a").pickedUuid).toBe(keep.uuid);
+  });
+
+  test("a slot whose every hit is banned is reported failed and keeps its old candidates", async () => {
+    const song = await cMinorSong();
+    const first = (await resolveSong(song, { ...plain, splice: new FixtureSpliceAdapter() })).song;
+    const onlyBanned = new FakeSplice();
+    onlyBanned.search = () => [sound({ uuid: "00000000-0000-4000-8000-00000000000a", pack: "Banned Co" }), sound({ uuid: "00000000-0000-4000-8000-00000000000b", pack: "banned co" })];
+    const bans = [fixtureBan({ pack: "Banned Co" })];
+    const out = await resolveSong(first, { ...plain, splice: onlyBanned, isBanned: (s) => isBannedPack(s.pack, bans) });
+    expect(out.failedSlotIds).toEqual(first.plan.slots.map((s) => s.id));
+    expect(out.song).toEqual(first);
+  });
+
+  test("the empty pack is never filtered", async () => {
+    const song = await cMinorSong();
+    const unlabelled = new FakeSplice();
+    unlabelled.search = () => [sound({ uuid: "00000000-0000-4000-8000-00000000000c", pack: "" })];
+    const bans = [fixtureBan({ pack: "Banned Co" })];
+    const out = await resolveSong(song, { ...plain, splice: unlabelled, isBanned: (s) => isBannedPack(s.pack, bans) });
+    expect(out.failedSlotIds).toEqual([]);
+    expect(out.song.plan.slots.every((s) => s.pickedUuid === "00000000-0000-4000-8000-00000000000c")).toBe(true);
+  });
+});
+
 describe("pickCandidate", () => {
   test("sets the pick and rejects unknown slots and uuids", async () => {
     const song = (await resolveSong(await cMinorSong(), { splice: new FixtureSpliceAdapter(), log: silentLogger, signal: new AbortController().signal })).song;
@@ -320,5 +377,18 @@ describe("pickCandidate", () => {
     expect(slotOf(pickCandidate(song, slot.id, uuid), slot.id).pickedUuid).toBe(uuid);
     expect(() => pickCandidate(song, "nope:a", uuid)).toThrow(SlotNotFoundError);
     expect(() => pickCandidate(song, slot.id, "not-a-candidate")).toThrow(NotACandidateError);
+  });
+
+  test("refuses a candidate from a banned pack, and only then", async () => {
+    const song = (await resolveSong(await cMinorSong(), { splice: new FixtureSpliceAdapter(), log: silentLogger, signal: new AbortController().signal })).song;
+    const slot = slotOf(song, "bass-p:a");
+    const target = slot.candidates.find((c) => c.pack !== "")!;
+    const bans = [fixtureBan({ pack: target.pack })];
+    const isBanned = (s: { pack: string }) => isBannedPack(s.pack, bans);
+    expect(() => pickCandidate(song, slot.id, target.uuid, isBanned)).toThrow(BannedPackError);
+    // Without the predicate the same pick goes through: the ban lives in the caller, not the song.
+    expect(slotOf(pickCandidate(song, slot.id, target.uuid), slot.id).pickedUuid).toBe(target.uuid);
+    const other = slot.candidates.find((c) => !isBanned(c));
+    if (other) expect(slotOf(pickCandidate(song, slot.id, other.uuid, isBanned), slot.id).pickedUuid).toBe(other.uuid);
   });
 });

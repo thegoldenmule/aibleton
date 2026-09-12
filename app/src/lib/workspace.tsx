@@ -13,6 +13,7 @@ export const WORKSPACES = [
   { href: "/templates", page: "templates" },
   { href: "/bands", page: "bands" },
   { href: "/recipes", page: "recipes" },
+  { href: "/bans", page: "banned packs" },
 ] as const;
 
 /** The song is the fallback: it is the root, and an unknown route is not worth a lie. */

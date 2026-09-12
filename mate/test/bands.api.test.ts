@@ -52,6 +52,7 @@ function build(now = 1_000) {
     bands: harness.bands,
     songs: harness.service,
     recipes,
+    bans: harness.bans,
     intelligence: idleIntelligence,
     config: loadConfig({}),
     log: silentLogger,

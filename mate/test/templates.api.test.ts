@@ -44,6 +44,7 @@ function build(now = 1_000) {
     bands: harness.bands,
     songs: harness.service,
     recipes: recipeBook(dir, { now: () => clock.now() }),
+    bans: harness.bans,
     intelligence: idleIntelligence,
     config: loadConfig({}),
     log: silentLogger,

@@ -5,6 +5,8 @@ import { TemplateSchema } from "./templates.ts";
 import { TemplateLibrarySchema } from "./template-log.ts";
 import { BandRecipeSchema, BandSchema } from "./bands.ts";
 import { RecipeLibrarySchema } from "./recipe-log.ts";
+import { BanRecordSchema } from "./bans.ts";
+import { BanLibrarySchema } from "./ban-log.ts";
 import { BandLibrarySchema } from "./band-log.ts";
 import { SongSchema } from "./songs.ts";
 import { SessionSummarySchema } from "./sessions.ts";
@@ -116,6 +118,26 @@ export type RecipeResponse = z.infer<typeof RecipeResponseSchema>;
  */
 export const DeleteRecipeResponseSchema = z.object({ deleted: z.boolean() });
 export type DeleteRecipeResponse = z.infer<typeof DeleteRecipeResponseSchema>;
+
+/** Body of `GET /bans`: the same shape the SSE `bans.snapshot` frame carries, by construction. */
+export const BanListResponseSchema = BanLibrarySchema;
+export type BanListResponse = z.infer<typeof BanListResponseSchema>;
+
+export const BanResponseSchema = z.object({ ban: BanRecordSchema });
+export type BanResponse = z.infer<typeof BanResponseSchema>;
+
+/**
+ * Body of `PUT /bans/:id`. The client supplies the whole record — its `id` is
+ * `banId(pack)` and must match the path — and the store upserts it, so banning
+ * a pack twice is one ban. Never a brain tool: banning is the drummer's own
+ * button on a clip.
+ */
+export const PutBanRequestSchema = z.object({ ban: BanRecordSchema });
+export type PutBanRequest = z.infer<typeof PutBanRequestSchema>;
+
+/** Response of `DELETE /bans/:id`: the unban. Single-click in the app; a ban is cheap to make again. */
+export const DeleteBanResponseSchema = z.object({ deleted: z.boolean() });
+export type DeleteBanResponse = z.infer<typeof DeleteBanResponseSchema>;
 
 /**
  * Body of `POST /songs/compose`. `seed` drives the deterministic template and

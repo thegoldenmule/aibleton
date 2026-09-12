@@ -23,6 +23,7 @@ export function SongArrangement({
   song,
   daw,
   selection,
+  bannedSlotIds,
   onSelect,
   onClearSelection,
   busy,
@@ -35,6 +36,8 @@ export function SongArrangement({
   daw: DawStatus;
   /** The clips the drummer has clicked, in click order. */
   selection: readonly ClipRef[];
+  /** Slots whose pick is from a pack banned since the last search; their clips wear a `⊘` until a search replaces them. */
+  bannedSlotIds: ReadonlySet<string>;
   /** A clip was clicked; `additive` when shift or meta was held. */
   onSelect: (ref: ClipRef, additive: boolean) => void;
   onClearSelection: () => void;
@@ -171,6 +174,7 @@ export function SongArrangement({
                             label={occ.label}
                             selected={selected}
                             kin={!selected && selectedSlots.has(slot.id)}
+                            banned={bannedSlotIds.has(slot.id)}
                             searching={resolving && slot.candidates.length === 0}
                             live={dawSlot.get(slot.id) ?? null}
                             copies={dawPlacements.get(`${slot.id}:${occ.index}`) ?? []}
@@ -208,6 +212,7 @@ function Clip({
   label,
   selected,
   kin,
+  banned,
   searching,
   live,
   copies,
@@ -222,6 +227,8 @@ function Clip({
   selected: boolean;
   /** Not selected itself, but a selected clip plays the same slot — the pick they share. */
   kin: boolean;
+  /** The pick is from a banned pack: the next search replaces it. */
+  banned: boolean;
   /** Splice has not answered for this slot yet. */
   searching: boolean;
   /** The slot's session clip in Live, if the snapshot is known. */
@@ -247,6 +254,7 @@ function Clip({
     `${placement.loopBars}-bar loop, ${repeat + 1} of ${placement.repeats}`,
     slot.query,
     live && live.state !== "waiting" ? `Live: ${live.state}${live.lengthBeats !== null ? `, ${live.lengthBeats} beats` : ""}${copies.length ? `, ${placedCopies}/${copies.length} copies placed` : ""}` : "",
+    banned && pick ? `⊘ ${pick.pack} is banned — find sounds again to replace this pick` : "",
     "click to select for the bandmate; shift-click for more",
   ]
     .filter(Boolean)
@@ -264,6 +272,11 @@ function Clip({
         className="flex min-w-0 flex-1 cursor-pointer flex-col justify-between px-1.5 py-1 text-left"
       >
         <span className={`w-full truncate text-[11px] font-medium leading-tight${first ? (previewUrl ? " pr-24" : " pr-9") : ""}`}>
+          {first && banned ? (
+            <span className="text-audio" aria-label="from a banned pack">
+              ⊘{" "}
+            </span>
+          ) : null}
           {first ? (pick ? shortName(pick.fileName) : searching ? "searching Splice…" : slot.id) : "↻"}
         </span>
         <span className="font-mono text-[10px] opacity-80">

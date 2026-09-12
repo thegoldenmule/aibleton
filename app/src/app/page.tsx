@@ -8,6 +8,7 @@ import { SongTransport } from "../components/SongTransport";
 import { SongView } from "../components/SongView";
 import { WorkspacePanel } from "../components/WorkspacePanel";
 import { FALLBACK_ADAPTERS } from "../lib/status";
+import { useBans } from "../lib/useBans";
 import { useMate } from "../lib/useMate";
 import { useClipSelection } from "../lib/workspace";
 
@@ -25,6 +26,8 @@ export default function SongPage() {
     setPlaying,
     buildInLive,
   } = useMate();
+
+  const { bans, ban } = useBans();
 
   const daw = state?.daw ?? null;
   const song = state?.song ?? null;
@@ -76,6 +79,13 @@ export default function SongPage() {
           arranging={arranging}
           downloadProgress={downloadProgress}
           selection={clips}
+          bans={bans}
+          // Search is free, so a ban is followed by the search that makes it count: the pack's picks
+          // drop out and the slots re-pick from what is left.
+          onBanPack={async (pack, from) => {
+            await ban(pack, { from });
+            await resolveSounds(song.id);
+          }}
           onSelectClip={toggle}
           onClearSelection={clear}
           onResolve={() => resolveSounds(song.id)}

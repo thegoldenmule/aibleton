@@ -1,32 +1,40 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BAN_EVENT_TYPES,
   BAND_EVENT_TYPES,
+  DURABLE_BAN_EVENT_TYPES,
   DURABLE_BAND_EVENT_TYPES,
   DURABLE_TEMPLATE_EVENT_TYPES,
   DURABLE_RECIPE_EVENT_TYPES,
   MATE_EVENT_TYPES,
   RECIPE_EVENT_TYPES,
   TEMPLATE_EVENT_TYPES,
+  VOLATILE_BAN_EVENT_TYPES,
   VOLATILE_BAND_EVENT_TYPES,
   VOLATILE_RECIPE_EVENT_TYPES,
   VOLATILE_TEMPLATE_EVENT_TYPES,
+  applyBanEvent,
   applyBandEvent,
   applyRecipeEvent,
   applyTemplateEvent,
+  fromJournaledBan,
   fromJournaledBand,
   fromJournaledRecipe,
   fromJournaledTemplate,
+  toJournaledBan,
   toJournaledBand,
   toJournaledRecipe,
   toJournaledTemplate,
   type Band,
+  type BanEvent,
+  type BanRecord,
   type BandEvent,
   type BandRecipe,
   type RecipeEvent,
   type Template,
   type TemplateEvent,
 } from "@aibleton/protocol";
-import { fixtureBand, fixtureRecipe, fixtureTemplate } from "./helpers/song.ts";
+import { fixtureBan, fixtureBand, fixtureRecipe, fixtureTemplate } from "./helpers/song.ts";
 
 /** A deep-equal copy that is not the same object: what arrives by the other route. */
 function copy<T>(value: T): T {
@@ -43,7 +51,7 @@ const templateIds = (templates: readonly Template[]): string[] => templates.map(
  * fail here rather than in a browser.
  */
 test("no two aggregates claim the same event name", () => {
-  const all = [...MATE_EVENT_TYPES, ...BAND_EVENT_TYPES, ...TEMPLATE_EVENT_TYPES, ...RECIPE_EVENT_TYPES];
+  const all = [...MATE_EVENT_TYPES, ...BAND_EVENT_TYPES, ...TEMPLATE_EVENT_TYPES, ...RECIPE_EVENT_TYPES, ...BAN_EVENT_TYPES];
   expect(new Set(all).size).toBe(all.length);
 });
 
@@ -238,5 +246,54 @@ describe("recipe events", () => {
     const recipe = fixtureRecipe({ id: "funk" });
     const recipes = applyRecipeEvent([], { type: "recipe.saved", recipe });
     expect(applyRecipeEvent(recipes, { type: "recipe.saved", recipe: copy(recipe) })).toBe(recipes);
+  });
+});
+
+describe("ban events", () => {
+  test("every BanEvent type is classified exactly once", () => {
+    const all = [...DURABLE_BAN_EVENT_TYPES, ...VOLATILE_BAN_EVENT_TYPES];
+    expect(new Set(all).size).toBe(all.length);
+    expect([...all].sort()).toEqual([...BAN_EVENT_TYPES].sort());
+  });
+
+  test("every event survives the round trip to disk and back", () => {
+    const events: BanEvent[] = [
+      { type: "ban.saved", ban: fixtureBan() },
+      { type: "ban.deleted", id: "pack-thatsound" },
+    ];
+    expect(events.map((event) => event.type).sort()).toEqual([...BAN_EVENT_TYPES].sort());
+    for (const event of events) {
+      expect(fromJournaledBan(toJournaledBan(event))).toEqual(event);
+    }
+  });
+
+  test("banning a pack again replaces the record rather than adding a second", () => {
+    const first = fixtureBan({ pack: "That Sound", bannedAt: 1 });
+    const again = fixtureBan({ pack: "That Sound", bannedAt: 2, reason: "still too bright" });
+    const after = applyBanEvent(applyBanEvent([], { type: "ban.saved", ban: first }), { type: "ban.saved", ban: again });
+    expect(after).toHaveLength(1);
+    expect(after[0]?.reason).toBe("still too bright");
+  });
+
+  test("two bans in the same millisecond keep a stable order", () => {
+    const b = fixtureBan({ pack: "Tessatura", bannedAt: 7 });
+    const a = fixtureBan({ pack: "Drumdrops", bannedAt: 7 });
+    const ids = (bans: readonly BanRecord[]) => bans.map((ban) => ban.id);
+    const forwards = [b, a].reduce<readonly BanRecord[]>((acc, ban) => applyBanEvent(acc, { type: "ban.saved", ban }), []);
+    const backwards = [a, b].reduce<readonly BanRecord[]>((acc, ban) => applyBanEvent(acc, { type: "ban.saved", ban }), []);
+    expect(ids(forwards)).toEqual(["pack-drumdrops", "pack-tessatura"]);
+    expect(ids(backwards)).toEqual(["pack-drumdrops", "pack-tessatura"]);
+  });
+
+  test("a delete removes the ban, and deleting an unknown id changes nothing", () => {
+    const bans = applyBanEvent([], { type: "ban.saved", ban: fixtureBan() });
+    expect(applyBanEvent(bans, { type: "ban.deleted", id: "pack-thatsound" })).toEqual([]);
+    expect(applyBanEvent(bans, { type: "ban.deleted", id: "pack-nothing" })).toBe(bans);
+  });
+
+  test("re-saving an equal ban keeps the same reference", () => {
+    const ban = fixtureBan();
+    const bans = applyBanEvent([], { type: "ban.saved", ban });
+    expect(applyBanEvent(bans, { type: "ban.saved", ban: copy(ban) })).toBe(bans);
   });
 });

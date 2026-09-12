@@ -27,8 +27,17 @@ describe("toolDefinitions", () => {
       expect(names(ctx).filter((n) => /create_midi_track|create_clip|add_notes|load_drum_kit|instrument|midi|notes/.test(n))).toEqual([]);
     }
     for (const n of ["create_midi_track", "create_clip", "add_notes", "load_drum_kit"]) expect(toolToAction(n, { track: 0, slot: 0 })).toBeNull();
-    // What is left of the Live side: transport, tempo, and firing a clip on a track mate built.
-    expect(names().filter((n) => !/^(get_|splice_|schedule_)/.test(n))).toEqual(["set_tempo", "fire_clip", "start_playback", "stop_playback"]);
+    // What is left of the Live side: transport, tempo, firing a clip on a track mate built, and taking away what mate built.
+    expect(names().filter((n) => !/^(get_|splice_|schedule_)/.test(n))).toEqual([
+      "set_tempo",
+      "fire_clip",
+      "delete_clip",
+      "delete_arrangement_clip",
+      "trim_clip",
+      "delete_track",
+      "start_playback",
+      "stop_playback",
+    ]);
   });
 
   test("with a song, the editing tools are on offer and compose is not", () => {
@@ -45,6 +54,21 @@ describe("toolDefinitions", () => {
     expect(list).toContain("schedule_follow_up");
   });
 
+  test("banning a pack is in no list at all: it is the drummer's own button on a clip", () => {
+    // A ban is a taste decision the drummer makes looking at a clip, and undoing one is a page they
+    // own; a tool would let a stray "never that again" ban a pack behind their back.
+    for (const ctx of [
+      { songTools: true, hasSong: true, libraryTools: true },
+      { songTools: true, hasSong: false, libraryTools: true },
+      { songTools: false, hasSong: true },
+      { songTools: false, hasSong: false },
+    ]) {
+      // `ban` as its own snake_case word, so `find_bands` is not caught while `ban_pack` and `unban_pack` are.
+      expect(names(ctx).filter((n) => /(^|_)ban(ned|s)?(_|$)|unban/.test(n))).toEqual([]);
+    }
+    expect(toolToAction("ban_pack", { pack: "That Sound" })).toBeNull();
+  });
+
   test("downloading is in no list at all: it spends a credit, so it stays behind the drummer's confirm", () => {
     for (const ctx of [{ songTools: true, hasSong: true }, { songTools: true, hasSong: false }, { songTools: false, hasSong: false }]) {
       expect(names(ctx).filter((n) => n.includes("download"))).toEqual([]);
@@ -54,6 +78,25 @@ describe("toolDefinitions", () => {
   test("get_slot_candidates runs inline; the mutating song tools queue as actions", () => {
     expect(isReadOnlyTool("get_slot_candidates")).toBe(true);
     for (const n of [...SONG_EDIT, "compose_song"]) expect(isReadOnlyTool(n)).toBe(false);
+  });
+});
+
+describe("Live tool calls become actions", () => {
+  test("the four removals map onto their actions with the track they name, in every context", () => {
+    // Live-side, so they ride with the transport: on offer whatever the trigger, song or no song.
+    for (const ctx of [{ songTools: true, hasSong: true }, { songTools: true, hasSong: false }, { songTools: false, hasSong: false }]) {
+      for (const n of ["delete_clip", "delete_arrangement_clip", "trim_clip", "delete_track"]) {
+        expect(names(ctx)).toContain(n);
+        expect(isReadOnlyTool(n)).toBe(false);
+      }
+    }
+    expect(toolToAction("delete_clip", { track: 5, slot: 2 })).toEqual({ type: "deleteClip", track: 5, slot: 2 });
+    expect(toolToAction("delete_arrangement_clip", { track: 5, at_beat: 32 })).toEqual({ type: "deleteArrangementClip", track: 5, atBeat: 32 });
+    expect(toolToAction("trim_clip", { track: 5, at_beat: 32, end_beat: 44.5 })).toEqual({ type: "trimArrangementClip", track: 5, atBeat: 32, endBeat: 44.5 });
+    expect(toolToAction("delete_track", { track: 7 })).toEqual({ type: "deleteTrack", track: 7 });
+    // The song-side vocabulary is different on purpose: a part is removed, a track is deleted.
+    expect(toolToAction("remove_track", { track: 7 })).toBeNull();
+    expect(toolToAction("delete_part", { part_id: "bass-p" })).toBeNull();
   });
 });
 

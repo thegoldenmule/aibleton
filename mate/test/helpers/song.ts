@@ -1,5 +1,5 @@
-import type { Band, BandRecipe, BriefLineup, Song, Template } from "@aibleton/protocol";
-import { parseForm } from "@aibleton/protocol";
+import type { Band, BanRecord, BandRecipe, BriefLineup, Song, Template } from "@aibleton/protocol";
+import { banId, parseForm } from "@aibleton/protocol";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +53,12 @@ export function fixtureRecipe(over: Partial<BandRecipe> = {}): BandRecipe {
     createdAt: 1,
     ...over,
   };
+}
+
+/** One banned pack. The default is real but sits at 124 bpm, outside every funk search; a test that needs the ban to bite takes the pack off a search result. */
+export function fixtureBan(over: Partial<BanRecord> = {}): BanRecord {
+  const pack = over.pack ?? "That Sound";
+  return { id: banId(pack), kind: "pack", pack, bannedAt: 1, ...over };
 }
 
 /** Every part in every occurrence, for tests that want the full grid rather than the lineup rule. */

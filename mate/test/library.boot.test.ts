@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Band, BandDraft, BandLogEntry, JournaledBandEvent, Template } from "@aibleton/protocol";
 import type { Logger } from "../src/log.ts";
-import { openBandLibrary, openTemplateLibrary } from "./helpers/library.ts";
+import { openBanLibrary, openBandLibrary, openTemplateLibrary } from "./helpers/library.ts";
+import { fixtureBan } from "./helpers/song.ts";
 
 function band(over: Partial<BandDraft> = {}): Band {
   return {
@@ -295,5 +296,30 @@ describe("the template mirror", () => {
     expect(second.adopted).toBe(0);
     expect(await second.store.list()).toEqual([template]);
     await second.close();
+  });
+});
+
+describe("the ban mirror", () => {
+  test("bans adopt and reopen the same way", async () => {
+    const ban = fixtureBan({ pack: "That Sound", bannedAt: 4, reason: "every loop has that crash" });
+    const bansDir = join(root, "bans");
+    const bansPath = join(root, "library", "bans.jsonl");
+    await mkdir(bansDir, { recursive: true });
+    await writeFile(join(bansDir, `${ban.id}.json`), `${JSON.stringify(ban, null, 2)}\n`, "utf8");
+
+    const first = await openBanLibrary(bansDir, { path: bansPath, log });
+    expect(first.adopted).toBe(1);
+    await first.close();
+
+    const second = await openBanLibrary(bansDir, { path: bansPath, log });
+    expect(second.adopted).toBe(0);
+    expect(await second.store.list()).toEqual([ban]);
+    // The unban is a recorded delete, so it takes the file with it and survives a reopen.
+    expect(await second.store.delete(ban.id)).toBe(true);
+    await second.close();
+    const third = await openBanLibrary(bansDir, { path: bansPath, log });
+    expect(await third.store.list()).toEqual([]);
+    expect(existsSync(join(bansDir, `${ban.id}.json`))).toBe(false);
+    await third.close();
   });
 });

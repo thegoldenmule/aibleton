@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import {
+  BanLibrarySchema,
   BandLibrarySchema,
   BandSchema,
   RecipeLibrarySchema,
@@ -23,7 +24,7 @@ import { silentLogger } from "../src/log.ts";
 import type { Intelligence } from "../src/intelligence/types.ts";
 import { ScriptedRecipeWriter } from "../src/songwriting/recipe-writer/index.ts";
 import { seedLibrary, songServiceHarness } from "./helpers/song-service.ts";
-import { fixtureBand, fixtureTemplate } from "./helpers/song.ts";
+import { fixtureBan, fixtureBand, fixtureTemplate } from "./helpers/song.ts";
 
 const idleIntelligence: Intelligence = {
   start() {},
@@ -47,6 +48,7 @@ async function build() {
     bands: harness.bands,
     songs: harness.service,
     recipes,
+    bans: harness.bans,
     intelligence: idleIntelligence,
     config: loadConfig({}),
     log: silentLogger,
@@ -125,6 +127,8 @@ describe("library sse", () => {
     expect(templates.templates).toEqual([fixtureTemplate()]);
     // Mate ships no recipes, so a fresh library opens empty and says so.
     expect(RecipeLibrarySchema.parse(await stream.until("recipes.snapshot")).recipes).toEqual([]);
+    // Nothing is banned on a fresh install either.
+    expect(BanLibrarySchema.parse(await stream.until("bans.snapshot")).bans).toEqual([]);
 
     // The session snapshot still comes first: it is the stream every client
     // has read since there was only one aggregate.
@@ -177,6 +181,29 @@ describe("library sse", () => {
     const deleted = await app.request("/bands/trio-2", { method: "DELETE" });
     expect(deleted.status).toBe(200);
     expect(await stream.until("band.deleted")).toEqual({ type: "band.deleted", id: "trio-2" });
+
+    controller.abort();
+    await stream.close();
+  });
+
+  test("PUT /bans/:id and DELETE /bans/:id reach the stream", async () => {
+    const { app } = await build();
+    const controller = new AbortController();
+    const stream = sse(await app.request("/events", { signal: controller.signal }));
+    await stream.until("bans.snapshot");
+
+    const ban = fixtureBan({ pack: "That Sound", bannedAt: 30 });
+    const saved = await app.request(`/bans/${ban.id}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ban }),
+    });
+    expect(saved.status).toBe(200);
+    expect(await stream.until("ban.saved")).toEqual({ type: "ban.saved", ban });
+
+    const deleted = await app.request(`/bans/${ban.id}`, { method: "DELETE" });
+    expect(deleted.status).toBe(200);
+    expect(await stream.until("ban.deleted")).toEqual({ type: "ban.deleted", id: ban.id });
 
     controller.abort();
     await stream.close();

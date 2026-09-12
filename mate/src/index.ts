@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
-import { toJournaled, type BandEvent, type MateEvent, type RecipeEvent, type TemplateEvent } from "@aibleton/protocol";
+import { toJournaled, type BanEvent, type BandEvent, type MateEvent, type RecipeEvent, type TemplateEvent } from "@aibleton/protocol";
 import { loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
 import { SystemClock } from "./core/clock.ts";
@@ -8,6 +8,7 @@ import { EventBus } from "./core/events.ts";
 import { Mailbox } from "./core/mailbox.ts";
 import { StateStore } from "./core/state.ts";
 import { createBandLibrary } from "./core/bands.ts";
+import { createBanLibrary } from "./core/bans.ts";
 import { RecipeBook, createRecipeLibrary } from "./core/recipes.ts";
 import { SongStore } from "./core/songs.ts";
 import { createTemplateLibrary } from "./core/templates.ts";
@@ -68,6 +69,14 @@ async function main(): Promise<void> {
     now: () => clock.now(),
     log: libraryLog,
   });
+  const banLibrary = await createBanLibrary({
+    dir: config.bansDir,
+    path: join(config.libraryDir, "bans.jsonl"),
+    events: new EventBus<BanEvent>(),
+    now: () => clock.now(),
+    log: libraryLog,
+  });
+  const bans = banLibrary.store;
 
   // The session mate left behind, folded back in before anything else runs. It
   // has to happen here, before the loop starts: `AgentLoop.start()` reads the
@@ -95,6 +104,7 @@ async function main(): Promise<void> {
   libraryLog.info(
     `recipes: ${recipeLibrary.replayed} event(s) replayed, ${recipeLibrary.adopted} adopted, ${recipeLibrary.repaired} record file(s) repaired`,
   );
+  libraryLog.info(`bans: ${banLibrary.replayed} event(s) replayed, ${banLibrary.adopted} adopted, ${banLibrary.repaired} record file(s) repaired`);
 
   const abletonResult = await createAbletonPort(config.ableton, {
     command: config.abletonMcpCommand,
@@ -168,6 +178,8 @@ async function main(): Promise<void> {
     bands,
     briefer: brieferResult.briefer,
     recipes,
+    // Read at every search and pick, so a ban made mid-session takes effect on the next search.
+    bans,
     store,
     splice: spliceResult.port,
     ableton: abletonResult.port,
@@ -219,6 +231,7 @@ async function main(): Promise<void> {
     bands,
     songs: songService,
     recipes,
+    bans,
     sessions: sessionManager,
     intelligence,
     config,
@@ -257,7 +270,7 @@ async function main(): Promise<void> {
     // After the session, because a library append is awaited to disk by the
     // caller that made it: there is only ever the journal's own tail to flush.
     try {
-      await Promise.all([bandLibrary.close(), templateLibrary.close(), recipeLibrary.close()]);
+      await Promise.all([bandLibrary.close(), templateLibrary.close(), recipeLibrary.close(), banLibrary.close()]);
     } catch (err) {
       libraryLog.warn("could not close a library", err);
     }
@@ -295,6 +308,7 @@ async function main(): Promise<void> {
       bandLibrary.flushSync();
       templateLibrary.flushSync();
       recipeLibrary.flushSync();
+      banLibrary.flushSync();
     } catch (err) {
       libraryLog.warn("could not flush a library log on exit", err);
     }

@@ -6,8 +6,9 @@ import { ManualClock } from "../../src/core/clock.ts";
 import { EventBus } from "../../src/core/events.ts";
 import { SongStore } from "../../src/core/songs.ts";
 import { StateStore } from "../../src/core/state.ts";
-import { bandLibrary, recipeBook, templateLibrary } from "./library.ts";
+import { banLibrary, bandLibrary, recipeBook, templateLibrary } from "./library.ts";
 import type { BandLibrary } from "../../src/core/bands.ts";
+import type { BanLibrary } from "../../src/core/bans.ts";
 import type { RecipeBook } from "../../src/core/recipes.ts";
 import type { TemplateLibrary } from "../../src/core/templates.ts";
 import { silentLogger } from "../../src/log.ts";
@@ -27,6 +28,8 @@ export interface SongServiceHarness {
   templates: TemplateLibrary;
   bands: BandLibrary;
   recipes: RecipeBook;
+  /** The banned packs; save one before a resolve to watch it drop out. */
+  bans: BanLibrary;
   store: StateStore;
   events: EventBus<MateEvent>;
   clock: ManualClock;
@@ -60,12 +63,13 @@ export function songServiceHarness(opts: SongServiceOptions = {}): SongServiceHa
   const bands = bandLibrary(join(dir, "bands"), { now: () => clock.now(), log: silentLogger });
   const writer = opts.writer ?? new ScriptedRecipeWriter();
   const recipes = recipeBook(dir, { writer, now: () => clock.now() });
+  const bans = banLibrary(join(dir, "bans"), { now: () => clock.now(), log: silentLogger });
   const briefer = opts.briefer ?? new ScriptedBriefer();
   const splice = opts.splice ?? new FixtureSpliceAdapter();
   const ableton = opts.ableton ?? new InMemoryAbletonAdapter({ now: () => clock.now() });
   const downloadsDir = join(dir, "downloads");
-  const service = new SongService({ songs, templates, bands, briefer, recipes, store, splice, ableton, downloadsDir, log: silentLogger, now: () => clock.now() });
-  return { service, songs, templates, bands, recipes, store, events, clock, briefer, writer, splice, ableton, downloadsDir };
+  const service = new SongService({ songs, templates, bands, briefer, recipes, bans, store, splice, ableton, downloadsDir, log: silentLogger, now: () => clock.now() });
+  return { service, songs, templates, bands, recipes, bans, store, events, clock, briefer, writer, splice, ableton, downloadsDir };
 }
 
 /** The small funk library the pickers need, so `compose` has something to choose. */

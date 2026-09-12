@@ -6,10 +6,12 @@ import type { BandLogEntry, Song } from "@aibleton/protocol";
 import { ScriptedBriefer } from "../src/songwriting/briefer/index.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
 import { BANDS_PER_NEW_GENRE } from "../src/songwriting/compose.ts";
+import { BannedPackError } from "../src/songwriting/resolve.ts";
 import { NoActiveSongError, SongAlreadyActiveError } from "../src/songwriting/service.ts";
 import type { Activity } from "@aibleton/protocol";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { FakeSongwriting, seedLibrary, songServiceHarness } from "./helpers/song-service.ts";
+import { fixtureBan } from "./helpers/song.ts";
 
 /** Lets anything already scheduled run before we assert on it. */
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -226,6 +228,29 @@ describe("SongService.addPart", () => {
   });
 });
 
+describe("SongService.removePart", () => {
+  test("retires the part's Live track on the saved song, so the next arrange deletes it", async () => {
+    const h = await ready();
+    const composed = (await h.service.compose({ text: "funky", signal: never })).song;
+    const [first, second] = composed.plan.tracks;
+    if (!first || !second) throw new Error("the fixture band has at least two parts");
+    // As if arranged once: the first part has a track in Live, the second never got one.
+    const arranged = await h.songs.save({
+      ...composed,
+      plan: { ...composed.plan, tracks: composed.plan.tracks.map((t) => (t.partId === first.partId ? { ...t, liveName: `${t.name} [mate]` } : t)) },
+    });
+
+    const withoutFirst = await h.service.removePart(arranged, first.partId);
+    expect(withoutFirst.plan.tracks.some((t) => t.partId === first.partId)).toBe(false);
+    expect(withoutFirst.plan.retiredTracks).toEqual([`${first.name} [mate]`]);
+    const withoutBoth = await h.service.removePart(withoutFirst, second.partId);
+    expect(withoutBoth.plan.retiredTracks).toEqual([`${first.name} [mate]`]);
+    // Same song on disk and in the app.
+    expect(await h.songs.get(composed.id)).toEqual(withoutBoth);
+    expect(h.store.getSong()).toEqual(withoutBoth);
+  });
+});
+
 describe("SongService single-flight", () => {
   /** Two arranges of one song into a DAW with no delete would lay every clip twice. */
   test("a second operation on the same song waits for the first", async () => {
@@ -263,5 +288,37 @@ describe("SongService single-flight", () => {
     await fake.waitForHold(2);
     expect(fake.pendingCount()).toBe(2);
     fake.release();
+  });
+});
+
+describe("SongService and banned packs", () => {
+  test("a ban saved after a compose shapes the next search: the pack is gone and its picks move on", async () => {
+    const h = await ready();
+    const { song } = await h.service.compose({ text: "something funky", signal: never });
+    const slot = song.plan.slots.find((s) => s.candidates.some((c) => c.uuid === s.pickedUuid && c.pack !== ""))!;
+    const pick = slot.candidates.find((c) => c.uuid === slot.pickedUuid)!;
+    // Read at call time: nothing was handed to the service, the library just changed underneath it.
+    await h.bans.save(fixtureBan({ pack: pick.pack }));
+
+    const { song: again, failedSlotIds } = await h.service.resolve(song, never);
+    expect(failedSlotIds).toEqual([]);
+    for (const s of again.plan.slots) expect(s.candidates.some((c) => c.pack === pick.pack)).toBe(false);
+    const moved = again.plan.slots.find((s) => s.id === slot.id)!;
+    expect(moved.pickedUuid).not.toBe(pick.uuid);
+    expect(moved.pickedUuid).toBe(moved.candidates[0]!.uuid);
+    // Saved and published, like every resolve.
+    expect(await h.songs.get(song.id)).toEqual(again);
+    expect(h.store.getSong()).toEqual(again);
+  });
+
+  test("pick refuses a banned candidate and leaves the song as it was", async () => {
+    const h = await ready();
+    const { song } = await h.service.compose({ text: "something funky", signal: never });
+    const slot = song.plan.slots.find((s) => s.candidates.some((c) => c.pack !== ""))!;
+    const target = slot.candidates.find((c) => c.pack !== "")!;
+    await h.bans.save(fixtureBan({ pack: target.pack }));
+    await expect(h.service.pick(song, slot.id, target.uuid)).rejects.toThrow(BannedPackError);
+    expect(await h.songs.get(song.id)).toEqual(song);
+    expect(h.store.getActivity()).toBeNull();
   });
 });

@@ -86,6 +86,7 @@ async function build() {
     bands: harness.bands,
     songs: harness.service,
     recipes: recipeBook(dir, { now }),
+    bans: harness.bans,
     sessions,
     intelligence: fake.intelligence,
     config: loadConfig({}),

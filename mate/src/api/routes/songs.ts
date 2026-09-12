@@ -20,7 +20,7 @@ import { describeStep } from "../../songwriting/arrange.ts";
 import { downloadPlan } from "../../songwriting/download.ts";
 import { InvalidPartError, LastPartError, OccurrenceNotFoundError, PartNotFoundError } from "../../songwriting/edit.ts";
 import { EmptyLibraryError } from "../../songwriting/pick.ts";
-import { NotACandidateError, SlotNotFoundError } from "../../songwriting/resolve.ts";
+import { BannedPackError, NotACandidateError, SlotNotFoundError } from "../../songwriting/resolve.ts";
 import type { SongService } from "../../songwriting/service.ts";
 
 /**
@@ -149,6 +149,7 @@ export function songRoutes(deps: SongRouteDeps): Hono {
     } catch (err) {
       if (err instanceof SlotNotFoundError) return c.json({ error: err.message }, 404);
       if (err instanceof NotACandidateError) return c.json({ error: err.message }, 400);
+      if (err instanceof BannedPackError) return c.json({ error: err.message, pack: err.pack }, 409);
       throw err;
     }
   });

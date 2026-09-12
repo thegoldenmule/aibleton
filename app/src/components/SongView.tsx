@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { dawStatus, formTotalBars, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
+import { bannedPicks, dawStatus, formTotalBars, keyName, parseForm, pendingDownloadUuids, slotDownloaded, type BanRecord, type ClipRef, type DownloadProgress, type DawState, type Song } from "@aibleton/protocol";
 import { shortName } from "../lib/format";
 import { CandidateList } from "./CandidateList";
 import { FormStrip } from "./FormStrip";
@@ -19,6 +19,10 @@ interface Props {
   downloadProgress: DownloadProgress | null;
   /** The clips the drummer has clicked for the bandmate, in click order; the candidates shown are the last one's slot. */
   selection: readonly ClipRef[];
+  /** The banned Splice packs, for marking picks a ban has caught up with. */
+  bans: readonly BanRecord[];
+  /** Bans a pack and searches again, so its picks are replaced. */
+  onBanPack: (pack: string, from: { soundUuid: string; fileName: string }) => Promise<void>;
   onSelectClip: (ref: ClipRef, additive: boolean) => void;
   onClearSelection: () => void;
   onResolve: () => Promise<void>;
@@ -47,6 +51,8 @@ export function SongView({
   arranging,
   downloadProgress,
   selection,
+  bans,
+  onBanPack,
   onSelectClip,
   onClearSelection,
   onResolve,
@@ -71,6 +77,9 @@ export function SongView({
   const placed = daw.placements.filter((p) => p.placed).length;
   const liveDone = daw.steps.length === 0;
   // The candidates below are for the slot of the clip clicked last: with several selected, that is the one under the mouse.
+  // Picks a ban has caught up with: still in the song until the next search replaces them.
+  const bannedSlotIds = new Set(bannedPicks(song, bans).map((s) => s.id));
+  const bannedClips = plan.placements.filter((p) => bannedSlotIds.has(p.slotId)).length;
   const lastClip = selection[selection.length - 1];
   const selected = lastClip ? plan.slots.find((s) => s.id === lastClip.slotId) ?? null : null;
   const selectedTrack = selected ? plan.tracks.find((t) => t.partId === selected.partId) ?? null : null;
@@ -198,6 +207,11 @@ export function SongView({
           ))}
           {brief.swing !== null ? <Chip>swing {Math.round(brief.swing * 100)}%</Chip> : null}
         </div>
+        {bannedClips > 0 ? (
+          <p className="text-[11px] text-audio" role="status">
+            ⊘ {bannedClips} clip{bannedClips === 1 ? " is" : "s are"} from banned packs — find again to replace {bannedClips === 1 ? "it" : "them"}
+          </p>
+        ) : null}
         <FormStrip form={song.template.form} sections={song.template.sections} showLegend={false} />
         <p className="text-[11px] text-muted">
           <span className="text-foreground/80">{song.template.name}</span> × <span className="text-foreground/80">{song.band.name}</span>
@@ -212,6 +226,7 @@ export function SongView({
         song={song}
         daw={daw}
         selection={selection}
+        bannedSlotIds={bannedSlotIds}
         onSelect={onSelectClip}
         onClearSelection={onClearSelection}
         busy={busy}
@@ -221,7 +236,14 @@ export function SongView({
       />
 
       {selected ? (
-        <CandidateList slot={selected} track={selectedTrack} busy={busy} onPick={(uuid) => swallow(onPick(selected.id, uuid))} />
+        <CandidateList
+          slot={selected}
+          track={selectedTrack}
+          busy={busy}
+          bans={bans}
+          onPick={(uuid) => swallow(onPick(selected.id, uuid))}
+          onBanPack={(pack, from) => swallow(onBanPack(pack, from))}
+        />
       ) : null}
 
       <p className="shrink-0 text-[10px] text-muted/70">

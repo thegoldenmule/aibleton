@@ -48,6 +48,7 @@ function build() {
     bands: harness.bands,
     songs: harness.service,
     recipes,
+    bans: harness.bans,
     intelligence: fake.intelligence,
     config: loadConfig({}),
     log: silentLogger,

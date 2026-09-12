@@ -30,6 +30,13 @@ export class NotACandidateError extends Error {
   }
 }
 
+/** The pick names a candidate from a pack the drummer has banned. The route answers 409; the next search drops it. */
+export class BannedPackError extends Error {
+  constructor(readonly slotId: string, readonly soundUuid: string, readonly pack: string) {
+    super(`${soundUuid} is from ${JSON.stringify(pack)}, a banned pack; unban it on the banned packs page first`);
+  }
+}
+
 /** Everything the resolver knows about one slot, pulled from the structured song parts. */
 export interface SlotContext {
   slot: SampleSlot;
@@ -327,6 +334,14 @@ export interface ResolveDeps {
    * (and its pick possibly changed) behind the drummer's back. Absent means every slot.
    */
   only?: readonly string[];
+  /**
+   * Drops a hit before it can be ranked. This is the **one** place a ban is applied to a search:
+   * a banned pack never becomes a candidate, so a slot whose pick was from it is re-picked from
+   * what is left (`choosePick` keeps a pick only while it is still in the list). A slot whose
+   * every hit is banned lands in `failedSlotIds` and keeps its old candidates, exactly as if
+   * Splice had found nothing. Absent means nothing is banned.
+   */
+  isBanned?: (sound: Pick<Sound, "pack">) => boolean;
 }
 
 export interface ResolveResult {
@@ -363,8 +378,12 @@ export async function resolveSong(song: Song, deps: ResolveDeps): Promise<Resolv
 
   const finishSlot = async (slotIndex: number) => {
     const ctx = contexts[slotIndex]!;
-    const hits = results[slotIndex]!;
-    if (hits.length === 0) {
+    const banned = deps.isBanned;
+    const raw = results[slotIndex]!;
+    const hits = banned ? raw.map((list) => list.filter((sound) => !banned(sound))) : raw;
+    // Splice answered and the ban took all of it: that is "found nothing", not "found nothing usable".
+    const allBanned = banned !== undefined && raw.some((list) => list.length > 0) && hits.every((list) => list.length === 0);
+    if (hits.length === 0 || allBanned) {
       failedSlotIds.push(ctx.slot.id);
       return;
     }
@@ -391,11 +410,17 @@ export async function resolveSong(song: Song, deps: ResolveDeps): Promise<Resolv
   return { song: withSlots(), failedSlotIds };
 }
 
-/** Set a slot's pick to one of its candidates. Pure; throws on an unknown slot or uuid. */
-export function pickCandidate(song: Song, slotId: string, soundUuid: string): Song {
+/**
+ * Set a slot's pick to one of its candidates. Pure; throws on an unknown slot
+ * or uuid, and — given `isBanned` — on a candidate from a banned pack, since a
+ * ban made after the search leaves that candidate in the list until the next.
+ */
+export function pickCandidate(song: Song, slotId: string, soundUuid: string, isBanned?: (sound: Pick<Sound, "pack">) => boolean): Song {
   const slot = song.plan.slots.find((s) => s.id === slotId);
   if (!slot) throw new SlotNotFoundError(slotId);
-  if (!slot.candidates.some((c) => c.uuid === soundUuid)) throw new NotACandidateError(slotId, soundUuid);
+  const candidate = slot.candidates.find((c) => c.uuid === soundUuid);
+  if (!candidate) throw new NotACandidateError(slotId, soundUuid);
+  if (isBanned?.(candidate)) throw new BannedPackError(slotId, soundUuid, candidate.pack);
   const slots = song.plan.slots.map((s) => (s.id === slotId ? { ...s, pickedUuid: soundUuid } : s));
   return SongSchema.parse({ ...song, plan: { ...song.plan, slots } });
 }

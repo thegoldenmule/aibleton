@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import type {
+  BanEvent,
+  BanRecord,
   BandEvent,
   BandRecipe,
+  JournaledBanEvent,
   JournaledBandEvent,
   JournaledRecipeEvent,
   JournaledTemplateEvent,
@@ -9,6 +12,7 @@ import type {
   TemplateEvent,
 } from "@aibleton/protocol";
 import { bandLibraryOptions, createBandLibrary, type BandLibrary } from "../../src/core/bands.ts";
+import { banLibraryOptions, createBanLibrary, type BanLibrary } from "../../src/core/bans.ts";
 import { EventBus } from "../../src/core/events.ts";
 import { LibraryStore, type OpenLibrary } from "../../src/core/library.ts";
 import { RecipeBook, createRecipeLibrary, recipeLibraryOptions, type RecipeLibrary } from "../../src/core/recipes.ts";
@@ -33,6 +37,10 @@ export interface TemplateLibraryHarnessOptions extends Omit<LibraryHarnessOption
 
 export interface RecipeLibraryHarnessOptions extends Omit<LibraryHarnessOptions, "events"> {
   events?: EventBus<RecipeEvent>;
+}
+
+export interface BanLibraryHarnessOptions extends Omit<LibraryHarnessOptions, "events"> {
+  events?: EventBus<BanEvent>;
 }
 
 /**
@@ -73,6 +81,16 @@ export function openRecipeLibrary(
   opts: RecipeLibraryHarnessOptions = {},
 ): Promise<OpenLibrary<BandRecipe, RecipeEvent, JournaledRecipeEvent>> {
   return createRecipeLibrary(recipeArgs(dir, opts));
+}
+
+/** The ban mirror, synchronous for the same reason. */
+export function banLibrary(dir: string, opts: BanLibraryHarnessOptions = {}): BanLibrary {
+  return new LibraryStore(banLibraryOptions(banArgs(dir, opts)));
+}
+
+/** The ban mirror, awaited. */
+export function openBanLibrary(dir: string, opts: BanLibraryHarnessOptions = {}): Promise<OpenLibrary<BanRecord, BanEvent, JournaledBanEvent>> {
+  return createBanLibrary(banArgs(dir, opts));
 }
 
 export interface RecipeBookHarnessOptions extends RecipeLibraryHarnessOptions {
@@ -117,6 +135,16 @@ function recipeArgs(dir: string, opts: RecipeLibraryHarnessOptions) {
     dir,
     path: opts.path ?? logPathFor(dir, "recipes"),
     events: opts.events ?? new EventBus<RecipeEvent>(),
+    now: opts.now ?? (() => 1_000),
+    log: opts.log ?? silentLogger,
+  };
+}
+
+function banArgs(dir: string, opts: BanLibraryHarnessOptions) {
+  return {
+    dir,
+    path: opts.path ?? logPathFor(dir, "bans"),
+    events: opts.events ?? new EventBus<BanEvent>(),
     now: opts.now ?? (() => 1_000),
     log: opts.log ?? silentLogger,
   };

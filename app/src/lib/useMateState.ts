@@ -2,11 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  applyBanEvent,
   applyBandEvent,
   applyMateEvent,
   applyRecipeEvent,
   applyTemplateEvent,
+  BAN_EVENT_TYPES,
   BAND_EVENT_TYPES,
+  BanEventSchema,
+  BanLibrarySchema,
   BandEventSchema,
   BandLibrarySchema,
   MATE_EVENT_TYPES,
@@ -20,6 +24,8 @@ import {
   TemplateLibrarySchema,
   type Activity,
   type Band,
+  type BanEvent,
+  type BanRecord,
   type BandEvent,
   type BandRecipe,
   type CommandSummary,
@@ -37,7 +43,7 @@ import { arrangeSong, clearActiveSong, downloadSong, pickSlot, removePart as rem
 export type Connection = "connecting" | "open" | "error";
 
 /**
- * The three library folds, re-typed mutable in and out. Neither ever mutates its input and
+ * The four library folds, re-typed mutable in and out. Neither ever mutates its input and
  * neither hands back anything but a plain array — the `readonly` in the protocol signature
  * is a promise to callers, and the pages below this hook are typed `Band[]`/`Template[]`.
  * Going through the real fold is the point: it returns the *same reference* when an event
@@ -47,6 +53,7 @@ const foldBands = (bands: Band[], event: BandEvent): Band[] => applyBandEvent(ba
 const foldTemplates = (templates: Template[], event: TemplateEvent): Template[] =>
   applyTemplateEvent(templates, event) as Template[];
 const foldRecipes = (recipes: BandRecipe[], event: RecipeEvent): BandRecipe[] => applyRecipeEvent(recipes, event) as BandRecipe[];
+const foldBans = (bans: BanRecord[], event: BanEvent): BanRecord[] => applyBanEvent(bans, event) as BanRecord[];
 
 export interface MateView {
   state: StateResponse | null;
@@ -80,6 +87,11 @@ export interface MateView {
    * of being fetched when this browser happens to press something.
    */
   recipes: BandRecipe[] | null;
+  /**
+   * The banned Splice packs, on the same terms. Read by the song page to mark
+   * picks a ban has caught up with, and by the bans page to list them.
+   */
+  bans: BanRecord[] | null;
   /** Folds a band write the page just made; the SSE event normally lands first, this covers a dropped stream. */
   patchBands: (event: BandEvent) => void;
   /** Folds a template write the page just made, on the same terms as {@link MateView.patchBands}. */
@@ -92,6 +104,10 @@ export interface MateView {
   patchRecipes: (event: RecipeEvent) => void;
   /** Replaces the recipe library wholesale, the way the snapshot frame does. */
   replaceRecipes: (recipes: BandRecipe[]) => void;
+  /** Folds a ban or unban the page just made, on the same terms as {@link MateView.patchBands}. */
+  patchBans: (event: BanEvent) => void;
+  /** Replaces the ban list wholesale, the way the snapshot frame does. */
+  replaceBans: (bans: BanRecord[]) => void;
   send: (command: ExternalCommand) => Promise<void>;
   /** Clears the active song so the next request composes a new one. */
   clearSong: () => Promise<void>;
@@ -121,6 +137,7 @@ export function useMateState(): MateView {
   const [bands, setBands] = useState<Band[] | null>(null);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [recipes, setRecipes] = useState<BandRecipe[] | null>(null);
+  const [bans, setBans] = useState<BanRecord[] | null>(null);
   const retryRef = useRef(0);
 
   useEffect(() => {
@@ -185,7 +202,7 @@ export function useMateState(): MateView {
         });
       }
 
-      // The three libraries are their own aggregates on this same stream — one EventSource, four
+      // The four libraries are their own aggregates on this same stream — one EventSource, five
       // pictures. Every reconnect re-snapshots, so events missed while the stream was down are
       // simply not needed. Routing is by *which* listener was registered, so nothing unwraps an
       // envelope or dispatches on a tag at runtime.
@@ -222,6 +239,18 @@ export function useMateState(): MateView {
           const parsed = RecipeEventSchema.safeParse(JSON.parse(e.data));
           if (!parsed.success) return;
           setRecipes((prev) => (prev ? foldRecipes(prev, parsed.data) : prev));
+        });
+      }
+
+      source.addEventListener("bans.snapshot", (e: MessageEvent<string>) => {
+        const parsed = BanLibrarySchema.safeParse(JSON.parse(e.data));
+        if (parsed.success) setBans(parsed.data.bans);
+      });
+      for (const type of BAN_EVENT_TYPES) {
+        source.addEventListener(type, (e: MessageEvent<string>) => {
+          const parsed = BanEventSchema.safeParse(JSON.parse(e.data));
+          if (!parsed.success) return;
+          setBans((prev) => (prev ? foldBans(prev, parsed.data) : prev));
         });
       }
     };
@@ -277,6 +306,14 @@ export function useMateState(): MateView {
 
   const replaceRecipes = useCallback((next: BandRecipe[]) => {
     setRecipes(next);
+  }, []);
+
+  const patchBans = useCallback((event: BanEvent) => {
+    setBans((prev) => (prev ? foldBans(prev, event) : prev));
+  }, []);
+
+  const replaceBans = useCallback((next: BanRecord[]) => {
+    setBans(next);
   }, []);
 
   const resolveSounds = useCallback(
@@ -384,12 +421,15 @@ export function useMateState(): MateView {
     bands,
     templates,
     recipes,
+    bans,
     patchBands,
     patchTemplates,
     patchRecipes,
     replaceBands,
     replaceTemplates,
     replaceRecipes,
+    patchBans,
+    replaceBans,
     send,
     clearSong,
     resolveSounds,

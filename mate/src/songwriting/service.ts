@@ -1,4 +1,4 @@
-import type { Activity, ActivityKind, Band, BandPart, ComposeStage, Song, Template, TranscriptField } from "@aibleton/protocol";
+import { isBannedPack, type Activity, type ActivityKind, type Band, type BanRecord, type BandPart, type ComposeStage, type Song, type Template, type TranscriptField } from "@aibleton/protocol";
 import { newId } from "../core/commands.ts";
 import type { RecipeBook } from "../core/recipes.ts";
 import type { SongStore } from "../core/songs.ts";
@@ -97,6 +97,12 @@ export interface SongServiceDeps {
   bands: { list(): Promise<Band[]>; saveAll(bands: Band[]): Promise<Band[]> };
   briefer: Briefer;
   recipes: RecipeBook;
+  /**
+   * The banned Splice packs, read **at call time** on every search and pick — never cached here —
+   * so a ban made while a song is open shapes its next search. Structural: the library's
+   * synchronous `all()` is all it needs.
+   */
+  bans: { all(): readonly BanRecord[] };
   /** Holds the active song, which is what the app's session view renders. */
   store: StateStore;
   /** Searches are free; `downloadAsset` spends credits and is only reached from `download`. */
@@ -313,11 +319,13 @@ export class SongService {
     return this.queue(song, async (fresh) => {
       const total = only ? only.length : fresh.plan.slots.length;
       let done = 0;
+      const bans = this.deps.bans.all();
       const result = await resolveSong(fresh, {
         splice: this.deps.splice,
         log: this.deps.log,
         signal,
         ...(only ? { only } : {}),
+        isBanned: (sound) => isBannedPack(sound.pack, bans),
         onSlot: async (s) => {
           done += 1;
           update(`searched Splice for ${done} of ${total} slots`, { fraction: total > 0 ? done / total : 1 });
@@ -333,11 +341,12 @@ export class SongService {
 
   /**
    * Choose which candidate a slot downloads.
-   * @throws SlotNotFoundError, NotACandidateError
+   * @throws SlotNotFoundError, NotACandidateError, BannedPackError
    */
   async pick(song: Song, slotId: string, soundUuid: string, requestId?: string): Promise<Song> {
     return this.edit(song, `choosing a sound for ${slotId}`, requestId, async () => {
-      const saved = await this.deps.songs.save(reuseDownloaded(pickCandidate(song, slotId, soundUuid)));
+      const bans = this.deps.bans.all();
+      const saved = await this.deps.songs.save(reuseDownloaded(pickCandidate(song, slotId, soundUuid, (sound) => isBannedPack(sound.pack, bans))));
       this.publish(saved);
       return saved;
     });

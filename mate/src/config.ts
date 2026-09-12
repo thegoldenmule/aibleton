@@ -33,11 +33,11 @@ const ConfigSchema = z.object({
   /** Where saved sessions live: one subdirectory per session, plus `current.json`. */
   sessionsDir: z.string().min(1).default(".mate/sessions"),
   /**
-   * Where the library logs live: `bands.jsonl`, `templates.jsonl` and
-   * `recipes.jsonl`. These are the **truth** for those three aggregates;
-   * `bandsDir`/`templatesDir`/`recipesDir` hold the rebuildable projection.
-   * Deliberately outside all three, so reading a record directory means reading
-   * records and nothing else.
+   * Where the library logs live: `bands.jsonl`, `templates.jsonl`,
+   * `recipes.jsonl` and `bans.jsonl`. These are the **truth** for those four
+   * aggregates; `bandsDir`/`templatesDir`/`recipesDir`/`bansDir` hold the
+   * rebuildable projection. Deliberately outside all four, so reading a record
+   * directory means reading records and nothing else.
    */
   libraryDir: z.string().min(1).default(".mate/library"),
   /**
@@ -50,6 +50,8 @@ const ConfigSchema = z.object({
    */
   journalCompactBytes: z.coerce.number().int().min(0).default(0),
   recipesDir: z.string().min(1).default(".mate/recipes"),
+  /** One `<banId>.json` per banned Splice pack: the projection of `bans.jsonl`. */
+  bansDir: z.string().min(1).default(".mate/bans"),
   /** Where downloaded Splice files land. Resolved to an absolute path per file, which is what Ableton gets. */
   downloadsDir: z.string().min(1).default(".mate/downloads"),
 });
@@ -78,6 +80,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     libraryDir: env.MATE_LIBRARY_DIR,
     journalCompactBytes: env.MATE_JOURNAL_COMPACT_BYTES,
     recipesDir: env.MATE_RECIPES_DIR,
+    bansDir: env.MATE_BANS_DIR,
     downloadsDir: env.MATE_DOWNLOADS_DIR,
   });
 }

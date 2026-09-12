@@ -92,4 +92,11 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M4 18h7" />
     </svg>
   ),
+  // A circle with a bar through it: the ⊘ every banned pick wears on the song.
+  "/bans": (
+    <svg {...STROKE}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M6.5 6.5l11 11" />
+    </svg>
+  ),
 };

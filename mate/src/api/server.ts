@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import type { Config } from "../config.ts";
 import type { SessionManager } from "../core/sessions.ts";
 import type { StateStore } from "../core/state.ts";
+import type { BanLibrary } from "../core/bans.ts";
 import type { BandLibrary } from "../core/bands.ts";
 import type { RecipeBook } from "../core/recipes.ts";
 import type { TemplateLibrary } from "../core/templates.ts";
@@ -14,6 +15,7 @@ import { commandRoutes } from "./routes/commands.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { stateRoutes } from "./routes/state.ts";
+import { banRoutes } from "./routes/bans.ts";
 import { bandRoutes } from "./routes/bands.ts";
 import { recipeRoutes } from "./routes/recipes.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
@@ -28,6 +30,8 @@ export interface AppDeps {
   songs: SongService;
   /** Every recipe the band generator can staff from; fills gaps through the model. */
   recipes: RecipeBook;
+  /** The Splice packs the drummer has banned. Read by the song service on every search and pick. */
+  bans: BanLibrary;
   /**
    * The session library. Optional: without it mate runs exactly as before,
    * minus `/sessions` — which is what the tests that build an app without a
@@ -79,6 +83,7 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/", templateRoutes({ templates: deps.templates, now }));
   app.route("/", bandRoutes({ bands: deps.bands, recipes: deps.recipes, log: deps.log, now }));
   app.route("/", recipeRoutes({ recipes: deps.recipes }));
+  app.route("/", banRoutes({ bans: deps.bans }));
   app.route("/", songRoutes({ songs: deps.songs, log: deps.log }));
   if (deps.sessions) {
     app.route("/", sessionRoutes({ sessions: deps.sessions, store: deps.store, log: deps.log }));
@@ -109,6 +114,11 @@ export function createApp(deps: AppDeps): Hono {
           snapshot: "recipes.snapshot",
           state: async () => ({ recipes: await deps.recipes.library.list() }),
           subscribe: (send) => deps.recipes.library.events.subscribe(send),
+        },
+        {
+          snapshot: "bans.snapshot",
+          state: async () => ({ bans: await deps.bans.list() }),
+          subscribe: (send) => deps.bans.events.subscribe(send),
         },
       ],
       deps.log,

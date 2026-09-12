@@ -32,7 +32,7 @@ import { ScriptedBriefer } from "../src/songwriting/briefer/index.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
 import { ScriptedRecipeWriter } from "../src/songwriting/recipe-writer/index.ts";
 import { FakeSplice } from "./helpers/fakes.ts";
-import { bandLibrary, recipeBook, templateLibrary } from "./helpers/library.ts";
+import { banLibrary, bandLibrary, recipeBook, templateLibrary } from "./helpers/library.ts";
 import { fixtureBand, fixtureTemplate } from "./helpers/song.ts";
 
 const idleIntelligence: Intelligence = {
@@ -66,6 +66,7 @@ async function build(
   const briefer = opts.briefer ?? new ScriptedBriefer();
   const writer = opts.writer ?? new ScriptedRecipeWriter();
   const recipes = recipeBook(dir, { writer, now: () => clock.now() });
+  const bans = banLibrary(join(dir, "bans"), { now: () => clock.now(), log: silentLogger });
   const splice = opts.splice ?? new FixtureSpliceAdapter();
   const ableton = opts.ableton ?? new InMemoryAbletonAdapter({ now: () => clock.now() });
   if (opts.seedLibrary !== false) {
@@ -79,6 +80,7 @@ async function build(
     bands,
     briefer,
     recipes,
+    bans,
     store,
     splice,
     ableton,
@@ -92,6 +94,7 @@ async function build(
     bands,
     songs: service,
     recipes,
+    bans,
     intelligence: idleIntelligence,
     config,
     log: silentLogger,
