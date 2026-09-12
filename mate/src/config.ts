@@ -1,4 +1,8 @@
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+/** The vendored ableton-mcp fork, beside `mate/` at the repo root. Absolute, since mate runs with `mate/` as its cwd. */
+export const ABLETON_MCP_FORK_DIR = fileURLToPath(new URL("../../ableton-mcp", import.meta.url));
 
 export const PortModeSchema = z.enum(["auto", "mcp", "stub"]);
 export type PortMode = z.infer<typeof PortModeSchema>;
@@ -19,8 +23,9 @@ const ConfigSchema = z.object({
   spliceOauthFile: z.string().min(1).default(".mate/splice-oauth.json"),
   /** Localhost port the login command listens on for the OAuth redirect (`http://localhost:<port>/callback`). */
   spliceOauthCallbackPort: z.coerce.number().int().positive().default(4546),
+  /** Spawns the vendored ableton-mcp fork (`ableton-mcp/` at the repo root); the stock PyPI server lacks the delete and trim tools. */
   abletonMcpCommand: z.string().default("uvx"),
-  abletonMcpArgs: z.array(z.string()).default(["ableton-mcp"]),
+  abletonMcpArgs: z.array(z.string()).default(["--from", ABLETON_MCP_FORK_DIR, "ableton-mcp"]),
   maxBrainRetries: z.coerce.number().int().min(0).default(3),
   templatesDir: z.string().min(1).default(".mate/templates"),
   bandsDir: z.string().min(1).default(".mate/bands"),

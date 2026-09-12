@@ -34,6 +34,10 @@ export const ArrangementClipSchema = z.object({
   type: z.string(),
   /** Absolute path of the sample behind an audio clip, as Live reports it. */
   filePath: z.string().optional(),
+  /** Loop state in the clip's own beat time, when the source reports it; a trim moves `loopEnd` on a looping clip. */
+  looping: z.boolean().optional(),
+  loopStart: z.number().optional(),
+  loopEnd: z.number().optional(),
 });
 export type ArrangementClip = z.infer<typeof ArrangementClipSchema>;
 

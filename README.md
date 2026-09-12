@@ -40,7 +40,8 @@ aibleton/
     src/api/           Hono routes on Bun.serve
     test/              bun test suites (all offline)
   app/                 Next.js DAW view
-  .mcp.json            Ableton MCP server config used by Claude Code (uvx ableton-mcp)
+  .mcp.json            Ableton MCP server config used by Claude Code (uvx --from ./ableton-mcp ableton-mcp)
+  ableton-mcp/         vendored fork of ableton-mcp: server, Remote Script, installer (adds the delete/trim/scene tools)
 ```
 
 ## How it works
@@ -55,7 +56,7 @@ The **brain** turns a session snapshot, a digest of the active song and the drum
 
 ## Running
 
-Requirements: [Bun](https://bun.sh) 1.3+. For live Ableton: Ableton Live 12 with the [ableton-mcp](https://github.com/ahujasid/ableton-mcp) remote script installed and `uvx` on your PATH. For the Anthropic brain: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `ant auth login` profile.
+Requirements: [Bun](https://bun.sh) 1.3+. For live Ableton: Ableton Live 12 with the vendored [ableton-mcp](https://github.com/ahujasid/ableton-mcp) fork's Remote Script installed (`bun run ableton:install-script`, then restart Live) and `uvx` on your PATH. For the Anthropic brain: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `ant auth login` profile.
 
 ```bash
 bun install
@@ -121,7 +122,7 @@ Other variables: `MATE_PORT` (4545), `MATE_CORS_ORIGIN` (http://localhost:3000),
 | GET | `/commands/recent` | last commands seen by the mailbox, newest first |
 | GET | `/events` | server-sent events; first event is `snapshot`, then one event per bus event (`state.changed`, `phase.changed`, `command.received`, `message`, `action.applied`, ...) |
 | POST | `/songs/compose`, `/songs/:id/resolve`, `/songs/:id/pick`, `/songs/:id/download` | compose a song (and search Splice for its slots, free), re-search, choose a candidate, download the picks (spends credits; each file is put into Live as it lands). The app composes by chatting instead; these stay for scripts and the direct-manipulation buttons |
-| POST | `/songs/:id/arrange` | build what the song has on disk into the Live set: its `[mate]` tracks, a session clip per section, copies along the arrangement, locators. Adds only; safe to repeat |
+| POST | `/songs/:id/arrange` | reconcile the Live set with the song: its `[mate]` tracks, a session clip per section, copies along the arrangement trimmed to their sections, locators; removes mate's own stale copies, rested clips and retired tracks. Touches only what carries `[mate]`; safe to repeat |
 
 Schemas live in `packages/protocol`.
 
@@ -136,7 +137,7 @@ Tests are fully offline: a scripted brain, in-memory ports, and a manual clock.
 
 ## Out of scope for the skeleton
 
-Real MIDI input (placeholder interface only), realtime playback or playhead, and any actual drum-pattern generation logic. Live's MCP server cannot delete tracks or arrangement clips, add scenes or set warp markers, so mate only adds to the set and the drummer tidies by hand.
+Real MIDI input (placeholder interface only), realtime playback or playhead, and any actual drum-pattern generation logic. The stock ableton-mcp server cannot delete tracks or arrangement clips, trim a clip or add a scene; the vendored fork in `ableton-mcp/` adds those (install its Remote Script with `bun run ableton:install-script`, then restart Live). Without it mate only adds to the set and reports what the drummer should tidy by hand. Warp markers stay Live's.
 
 ## Known risks
 

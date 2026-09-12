@@ -3,6 +3,8 @@
         "AbletonMCP": {
             "command": "uvx",
             "args": [
+                "--from",
+                "./ableton-mcp",
                 "ableton-mcp"
             ]
         }

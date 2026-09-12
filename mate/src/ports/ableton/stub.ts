@@ -1,6 +1,9 @@
 import { basename } from "node:path";
+import { ALL_CAPABILITIES } from "@aibleton/protocol";
 import type { DawState, Track } from "@aibleton/protocol";
-import type { AbletonPort, CallContext, MidiNote } from "./types.ts";
+import type { AbletonCapabilities, AbletonPort, CallContext, MidiNote } from "./types.ts";
+
+const EPS = 1e-3;
 
 export interface StubCall {
   method: string;
@@ -83,6 +86,12 @@ export class InMemoryAbletonAdapter implements AbletonPort {
     return structuredClone(this.session);
   }
 
+  /** The stub is the fork's Live: it can do everything. */
+  async capabilities(ctx?: CallContext): Promise<AbletonCapabilities> {
+    this.calls.push({ method: "capabilities", args: [], ctx });
+    return { ...ALL_CAPABILITIES };
+  }
+
   async createMidiTrack(index = -1, ctx?: CallContext): Promise<number> {
     this.calls.push({ method: "createMidiTrack", args: [index], ctx });
     const at = index < 0 || index > this.session.tracks.length ? this.session.tracks.length : index;
@@ -106,6 +115,50 @@ export class InMemoryAbletonAdapter implements AbletonPort {
     this.calls.push({ method: "setTrackName", args: [track, name], ctx });
     this.track(track).name = name;
     this.touch();
+  }
+
+  /** Like Live: the track goes and every later one moves down an index. */
+  async deleteTrack(track: number, ctx?: CallContext): Promise<void> {
+    this.calls.push({ method: "deleteTrack", args: [track], ctx });
+    this.track(track);
+    this.session.tracks.splice(track, 1);
+    this.session.tracks.forEach((t, i) => (t.index = i));
+    this.touch();
+  }
+
+  async deleteArrangementClip(track: number, atBeat: number, name?: string, ctx?: CallContext): Promise<{ deleted: number }> {
+    this.calls.push({ method: "deleteArrangementClip", args: name === undefined ? [track, atBeat] : [track, atBeat, name], ctx });
+    const t = this.track(track);
+    const hit = (c: Track["arrangementClips"][number]) => Math.abs(c.startTime - atBeat) < EPS && (name === undefined || c.name === name);
+    const deleted = t.arrangementClips.filter(hit).length;
+    if (deleted === 0) throw new Error(`no arrangement clip${name === undefined ? "" : ` named ${JSON.stringify(name)}`} at beat ${atBeat} on track ${track}`);
+    t.arrangementClips = t.arrangementClips.filter((c) => !hit(c));
+    this.touch();
+    return { deleted };
+  }
+
+  async trimArrangementClip(track: number, atBeat: number, endBeat: number, ctx?: CallContext): Promise<{ endBeat: number }> {
+    this.calls.push({ method: "trimArrangementClip", args: [track, atBeat, endBeat], ctx });
+    const clip = this.track(track).arrangementClips.find((c) => Math.abs(c.startTime - atBeat) < EPS);
+    if (!clip) throw new Error(`no arrangement clip at beat ${atBeat} on track ${track}`);
+    if (!(endBeat > clip.startTime + EPS)) throw new Error(`end ${endBeat} is not after the clip's start ${clip.startTime}`);
+    clip.endTime = endBeat;
+    clip.length = endBeat - clip.startTime;
+    if (clip.looping && clip.loopEnd !== undefined) clip.loopEnd = (clip.loopStart ?? 0) + clip.length;
+    this.touch();
+    return { endBeat: clip.endTime };
+  }
+
+  async createScene(index = -1, ctx?: CallContext): Promise<number> {
+    this.calls.push({ method: "createScene", args: [index], ctx });
+    const count = this.session.tracks[0]?.clipSlots.length ?? 0;
+    const at = index < 0 || index > count ? count : index;
+    for (const t of this.session.tracks) {
+      t.clipSlots.splice(at, 0, { index: at, clip: null });
+      t.clipSlots.forEach((s, i) => (s.index = i));
+    }
+    this.touch();
+    return at;
   }
 
   async createAudioClip(track: number, slot: number, path: string, ctx?: CallContext): Promise<{ lengthBeats: number }> {

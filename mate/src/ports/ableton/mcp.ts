@@ -1,8 +1,9 @@
+import { NO_CAPABILITIES } from "@aibleton/protocol";
 import type { DawState } from "@aibleton/protocol";
 import type { Logger } from "../../log.ts";
 import { McpConnection } from "../mcp/client.ts";
 import { parseSnapshotV2, parseToolJson, toDawState } from "./snapshot.schema.ts";
-import type { AbletonPort, CallContext, MidiNote } from "./types.ts";
+import type { AbletonCapabilities, AbletonPort, CallContext, MidiNote } from "./types.ts";
 
 export interface McpAbletonOptions {
   command: string;
@@ -14,6 +15,23 @@ export interface McpAbletonOptions {
 
 /** Importing a file makes Live analyse it; the server allows the remote script a minute. */
 const IMPORT_TIMEOUT_MS = 90_000;
+
+/** Port capability -> the Remote Script capability name `get_remote_script_info` lists (all four are the fork's). */
+const CAPABILITY_NAMES: Readonly<Record<keyof AbletonCapabilities, string>> = {
+  deleteTrack: "delete_track",
+  deleteArrangementClip: "delete_arrangement_clip",
+  trimArrangementClip: "set_arrangement_clip_end",
+  createScene: "create_scene",
+};
+
+/** Reads `get_remote_script_info`'s reply; anything unreadable means no capabilities, never a throw. */
+export function capabilitiesFromInfo(info: unknown): AbletonCapabilities {
+  const caps = info && typeof info === "object" ? (info as { capabilities?: unknown }).capabilities : undefined;
+  const names = new Set(Array.isArray(caps) ? caps.filter((c): c is string => typeof c === "string") : []);
+  const out = { ...NO_CAPABILITIES };
+  for (const key of Object.keys(CAPABILITY_NAMES) as (keyof AbletonCapabilities)[]) out[key] = names.has(CAPABILITY_NAMES[key]);
+  return out;
+}
 
 /**
  * The server answers every failure with prose starting "Error", never an MCP
@@ -41,6 +59,8 @@ export class McpAbletonAdapter implements AbletonPort {
   readonly kind = "mcp" as const;
   private readonly conn: McpConnection;
   private readonly now: () => number;
+  /** Per connection: the Remote Script does not change under a running Live. */
+  private caps: Promise<AbletonCapabilities> | null = null;
 
   constructor(private readonly opts: McpAbletonOptions) {
     this.conn = new McpConnection({ kind: "stdio", command: opts.command, args: opts.args }, opts.log, "aibleton-mate-ableton");
@@ -48,7 +68,21 @@ export class McpAbletonAdapter implements AbletonPort {
   }
 
   async connect(): Promise<void> {
+    this.caps = null;
     await this.conn.connect(this.opts.connectTimeoutMs ?? 15_000);
+  }
+
+  async capabilities(ctx?: CallContext): Promise<AbletonCapabilities> {
+    if (!this.caps) {
+      this.caps = this.call("get_remote_script_info", {}, ctx)
+        .then(capabilitiesFromInfo)
+        .catch((err: unknown) => {
+          this.opts.log.warn(`Remote Script capabilities unknown, assuming none: ${err instanceof Error ? err.message : String(err)}`);
+          this.caps = null; // ask again next time; this may have been a transient failure
+          return { ...NO_CAPABILITIES };
+        });
+    }
+    return this.caps;
   }
 
   /** Calls a tool; throws on the server's "Error ..." replies; returns the raw inner text. */
@@ -96,6 +130,31 @@ export class McpAbletonAdapter implements AbletonPort {
 
   async setTrackName(track: number, name: string, ctx?: CallContext): Promise<void> {
     await this.callText("set_track_name", { track_index: track, name }, ctx);
+  }
+
+  async deleteTrack(track: number, ctx?: CallContext): Promise<void> {
+    await this.callText("delete_track", { track_index: track }, ctx);
+  }
+
+  async deleteArrangementClip(track: number, atBeat: number, name?: string, ctx?: CallContext): Promise<{ deleted: number }> {
+    const res = await this.call("delete_arrangement_clip", { track_index: track, start_time: atBeat, name: name ?? "" }, ctx);
+    const deleted = res && typeof res === "object" && typeof (res as { deleted?: unknown }).deleted === "number" ? (res as { deleted: number }).deleted : 0;
+    if (deleted === 0) throw new Error(`delete_arrangement_clip: no clip${name === undefined ? "" : ` named ${JSON.stringify(name)}`} at beat ${atBeat} on track ${track}`);
+    return { deleted };
+  }
+
+  async trimArrangementClip(track: number, atBeat: number, endBeat: number, ctx?: CallContext): Promise<{ endBeat: number }> {
+    const res = await this.call("set_arrangement_clip_end", { track_index: track, start_time: atBeat, end_time: endBeat }, ctx);
+    const end = res && typeof res === "object" && typeof (res as { end_time?: unknown }).end_time === "number" ? (res as { end_time: number }).end_time : null;
+    if (end === null) throw new Error(`set_arrangement_clip_end: no end_time in the reply for beat ${atBeat} on track ${track}`);
+    return { endBeat: end };
+  }
+
+  async createScene(index = -1, ctx?: CallContext): Promise<number> {
+    const res = await this.call("create_scene", { index }, ctx);
+    const at = extractIndex(res);
+    if (at === null) throw new Error("create_scene: no index in the reply");
+    return at;
   }
 
   async createClip(track: number, slot: number, lengthBeats: number, ctx?: CallContext): Promise<void> {
@@ -168,11 +227,12 @@ export class McpAbletonAdapter implements AbletonPort {
   }
 
   async close(): Promise<void> {
+    this.caps = null;
     await this.conn.close();
   }
 }
 
-/** Pull a track index out of whatever create_midi_track returned, if it is there. */
+/** Pull an index out of whatever create_midi_track / create_scene returned, if it is there. */
 function extractIndex(res: unknown): number | null {
   if (typeof res === "number") return res;
   if (res && typeof res === "object") {

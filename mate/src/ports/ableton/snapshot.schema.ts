@@ -40,6 +40,9 @@ const RawArrangementClipSchema = z
     type: z.string().default("unknown"),
     is_audio_clip: z.boolean().optional(),
     file_path: z.string().optional(),
+    looping: z.boolean().optional(),
+    loop_start: z.number().nullable().optional(),
+    loop_end: z.number().nullable().optional(),
   })
   .passthrough();
 
@@ -120,6 +123,9 @@ function toTrack(t: z.infer<typeof RawTrackSchema>): Track {
       length: c.length,
       type: c.is_audio_clip === undefined ? c.type : c.is_audio_clip ? "audio" : "midi",
       ...(c.file_path ? { filePath: c.file_path } : {}),
+      ...(c.looping !== undefined ? { looping: c.looping } : {}),
+      ...(typeof c.loop_start === "number" ? { loopStart: c.loop_start } : {}),
+      ...(typeof c.loop_end === "number" ? { loopEnd: c.loop_end } : {}),
     })),
   };
 }

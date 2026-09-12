@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { InMemoryAbletonAdapter } from "../src/ports/ableton/stub.ts";
-import { assertNotError } from "../src/ports/ableton/mcp.ts";
+import { ALL_CAPABILITIES, NO_CAPABILITIES } from "@aibleton/protocol";
+import { assertNotError, capabilitiesFromInfo } from "../src/ports/ableton/mcp.ts";
 import { parseToolJson } from "../src/ports/ableton/snapshot.schema.ts";
 import { createAbletonPort } from "../src/ports/ableton/index.ts";
 import { silentLogger } from "../src/log.ts";
@@ -123,12 +124,75 @@ describe("InMemoryAbletonAdapter audio and arrangement", () => {
     expect((await a.getSnapshot()).tracks[4]!.clipSlots[0]!.clip).toBeNull();
   });
 
+  test("deletes a track and re-indexes the rest", async () => {
+    const a = new InMemoryAbletonAdapter();
+    const idx = await a.createAudioTrack("Bass [mate]");
+    await a.createAudioTrack("Keys [mate]");
+    await a.deleteTrack(idx);
+    const s = await a.getSnapshot();
+    expect(s.tracks.map((t) => [t.index, t.name])).toEqual([
+      [0, "1-MIDI"],
+      [1, "2-MIDI"],
+      [2, "3-Audio"],
+      [3, "4-Audio"],
+      [4, "Keys [mate]"],
+    ]);
+    await expect(a.deleteTrack(9)).rejects.toThrow(/no track/);
+  });
+
+  test("deletes and trims arrangement clips by start beat, and the name when given", async () => {
+    const a = new InMemoryAbletonAdapter({ clipBeats: () => 16 });
+    const t = await a.createAudioTrack("Bass [mate]");
+    await a.createAudioClip(t, 0, "/dl/a.wav");
+    await a.setClipName(t, 0, "a · a [mate]");
+    await a.duplicateToArrangement(t, 0, 0);
+    await a.duplicateToArrangement(t, 0, 16);
+    await a.duplicateToArrangement(t, 0, 32);
+
+    await expect(a.deleteArrangementClip(t, 16, "b · other [mate]")).rejects.toThrow(/no arrangement clip named "b · other \[mate\]" at beat 16/);
+    await expect(a.deleteArrangementClip(t, 17)).rejects.toThrow(/no arrangement clip at beat 17/);
+    expect(await a.deleteArrangementClip(t, 16.0004, "a · a [mate]")).toEqual({ deleted: 1 });
+    expect(await a.deleteArrangementClip(t, 32)).toEqual({ deleted: 1 });
+    expect((await a.getSnapshot()).tracks[t]!.arrangementClips.map((c) => c.startTime)).toEqual([0]);
+
+    expect(await a.trimArrangementClip(t, 0, 8)).toEqual({ endBeat: 8 });
+    expect((await a.getSnapshot()).tracks[t]!.arrangementClips[0]).toMatchObject({ startTime: 0, endTime: 8, length: 8 });
+    await expect(a.trimArrangementClip(t, 0, 0)).rejects.toThrow(/not after/);
+    await expect(a.trimArrangementClip(t, 40, 48)).rejects.toThrow(/no arrangement clip at beat 40/);
+    expect(a.calls.filter((c) => c.method === "deleteArrangementClip").map((c) => c.args)).toEqual([
+      [t, 16, "b · other [mate]"],
+      [t, 17],
+      [t, 16.0004, "a · a [mate]"],
+      [t, 32],
+    ]);
+  });
+
+  test("adds a scene to every track and can do everything the fork can", async () => {
+    const a = new InMemoryAbletonAdapter();
+    expect(await a.capabilities()).toEqual(ALL_CAPABILITIES);
+    expect(await a.createScene()).toBe(8);
+    expect(await a.createScene(0)).toBe(0);
+    const s = await a.getSnapshot();
+    expect(s.tracks.every((t) => t.clipSlots.length === 10 && t.clipSlots.every((cs, i) => cs.index === i))).toBe(true);
+  });
+
   test("refuses audio clips on MIDI tracks, relative paths and occupied slots", async () => {
     const a = new InMemoryAbletonAdapter();
     await expect(a.createAudioClip(0, 0, "/x/a.wav")).rejects.toThrow(/not an audio/);
     await expect(a.createAudioClip(2, 0, "a.wav")).rejects.toThrow(/absolute/);
     await a.createAudioClip(2, 0, "/x/a.wav");
     await expect(a.createAudioClip(2, 0, "/x/b.wav")).rejects.toThrow(/already has/);
+  });
+});
+
+describe("capabilitiesFromInfo", () => {
+  test("reads the fork's four capabilities from get_remote_script_info and nothing from anything else", () => {
+    const all = ["delete_clip", "delete_track", "delete_arrangement_clip", "set_arrangement_clip_end", "create_scene"];
+    expect(capabilitiesFromInfo({ script_version: "1.8.0", capabilities: all })).toEqual(ALL_CAPABILITIES);
+    expect(capabilitiesFromInfo({ script_version: "1.7.0", capabilities: ["delete_clip", "create_locator"] })).toEqual(NO_CAPABILITIES);
+    expect(capabilitiesFromInfo({ capabilities: ["delete_track", 7, null] })).toEqual({ ...NO_CAPABILITIES, deleteTrack: true });
+    expect(capabilitiesFromInfo(undefined)).toEqual(NO_CAPABILITIES);
+    expect(capabilitiesFromInfo("Error getting remote script info")).toEqual(NO_CAPABILITIES);
   });
 });
 

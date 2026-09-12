@@ -1,0 +1,30 @@
+# aibleton's fork of ableton-mcp (https://github.com/ahujasid/ableton-mcp, MIT).
+# Upstream 1.4.0 with Remote Script 1.7.0 -> fork 1.8.0; see README.md for what changed.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ableton-mcp"
+version = "1.4.0+aibleton.1"
+description = "Ableton Live integration through the Model Context Protocol (aibleton fork: delete, trim and scene tools)"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [{ name = "Siddharth Ahuja", email = "ahujasid@gmail.com" }]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+dependencies = ["mcp[cli]>=1.9.0,<2.0.0", "supabase>=2.0.0"]
+
+[project.urls]
+Upstream = "https://github.com/ahujasid/ableton-mcp"
+
+[project.scripts]
+ableton-mcp = "MCP_Server.server:main"
+ableton-mcp-install-script = "MCP_Server.remote_script_install:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["MCP_Server"]

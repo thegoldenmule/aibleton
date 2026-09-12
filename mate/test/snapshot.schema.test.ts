@@ -72,4 +72,17 @@ describe("ableton snapshot v2 audio clips and cue points", () => {
       { name: "b1", time: 32 },
     ]);
   });
+
+  test("keeps an arrangement clip's loop state when the script reports it; nulls are dropped", () => {
+    const raw = structuredClone(fixture) as typeof fixture;
+    (raw.tracks[2] as { arrangement_clips: unknown[] }).arrangement_clips = [
+      { name: "a · loop [mate]", start_time: 0, end_time: 16, length: 16, is_audio_clip: true, file_path: "/dl/loop.wav", looping: true, loop_start: 0, loop_end: 16 },
+      { name: "one shot", start_time: 16, end_time: 20, length: 4, is_audio_clip: true, looping: false, loop_start: null, loop_end: null },
+    ];
+    const state = toDawState(parseSnapshotV2(raw), 0);
+    expect(state.tracks[2]!.arrangementClips).toEqual([
+      { name: "a · loop [mate]", startTime: 0, endTime: 16, length: 16, type: "audio", filePath: "/dl/loop.wav", looping: true, loopStart: 0, loopEnd: 16 },
+      { name: "one shot", startTime: 16, endTime: 20, length: 4, type: "audio", looping: false },
+    ]);
+  });
 });

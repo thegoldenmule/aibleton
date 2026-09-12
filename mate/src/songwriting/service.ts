@@ -1,4 +1,4 @@
-import type { Activity, ActivityKind, Band, ComposeStage, Song, Template, TranscriptField } from "@aibleton/protocol";
+import type { Activity, ActivityKind, Band, BandPart, ComposeStage, Song, Template, TranscriptField } from "@aibleton/protocol";
 import { newId } from "../core/commands.ts";
 import type { RecipeBook } from "../core/recipes.ts";
 import type { SongStore } from "../core/songs.ts";
@@ -7,11 +7,11 @@ import type { Logger } from "../log.ts";
 import type { AbletonPort } from "../ports/ableton/types.ts";
 import type { SplicePort } from "../ports/splice/types.ts";
 import type { Briefer } from "./briefer/index.ts";
-import { arrangeSong, describeStep, type ArrangeOutcome } from "./arrange.ts";
+import { arrangeSong, describeStep, underDir, type ArrangeOutcome } from "./arrange.ts";
 import { composeSong } from "./compose.ts";
 import { downloadPicks, reuseDownloaded, type DownloadOutcome } from "./download.ts";
 import { layTemplate, staffBand } from "./library.ts";
-import { removeTrack, setPlacement } from "./edit.ts";
+import { addPart, removePart, setPlacement, type AddPartInput } from "./edit.ts";
 import { songFields } from "./narrate.ts";
 import { pickCandidate, resolveSong } from "./resolve.ts";
 
@@ -69,6 +69,14 @@ export interface ComposeOutcome {
 
 export interface ResolveOutcome {
   song: Song;
+  failedSlotIds: string[];
+}
+
+export interface AddPartOutcome {
+  song: Song;
+  /** The part as it went in, with the id the tools take from here on. */
+  part: BandPart;
+  /** Of the new part's slots only: the rest of the song was not searched. */
   failedSlotIds: string[];
 }
 
@@ -288,22 +296,28 @@ export class SongService {
    * its candidates land, and the run carries on even if the browser that asked
    * for it goes away (a reload mid-resolve loses nothing).
    */
-  async resolve(song: Song, signal: AbortSignal, requestId?: string): Promise<ResolveOutcome> {
+  async resolve(song: Song, signal: AbortSignal, requestId?: string, only?: readonly string[]): Promise<ResolveOutcome> {
+    const message = only ? `searching Splice for ${only.length} slot${only.length === 1 ? "" : "s"}` : "searching Splice for every slot";
     return this.withActivity(
-      { kind: "resolve", request: song.request.text, message: "searching Splice for every slot", fraction: 0, ...(requestId ? { requestId } : {}) },
-      (update) => this.runResolve(song, signal, update),
+      { kind: "resolve", request: song.request.text, message, fraction: 0, ...(requestId ? { requestId } : {}) },
+      (update) => this.runResolve(song, signal, update, only),
     );
   }
 
-  /** Resolves without an activity of its own; `resolve` opens one, `compose` runs it under its own. */
-  private runResolve(song: Song, signal: AbortSignal, update: ActivityUpdate): Promise<ResolveOutcome> {
+  /**
+   * Resolves without an activity of its own; `resolve` opens one, `compose` runs it under its own.
+   * `only` narrows the search to those slots — `addPart` searches the slots it just made and
+   * nothing else, so the rest of the song keeps its picks.
+   */
+  private runResolve(song: Song, signal: AbortSignal, update: ActivityUpdate, only?: readonly string[]): Promise<ResolveOutcome> {
     return this.queue(song, async (fresh) => {
-      const total = fresh.plan.slots.length;
+      const total = only ? only.length : fresh.plan.slots.length;
       let done = 0;
       const result = await resolveSong(fresh, {
         splice: this.deps.splice,
         log: this.deps.log,
         signal,
+        ...(only ? { only } : {}),
         onSlot: async (s) => {
           done += 1;
           update(`searched Splice for ${done} of ${total} slots`, { fraction: total > 0 ? done / total : 1 });
@@ -331,7 +345,7 @@ export class SongService {
 
   /**
    * Bring a part in for one occurrence, or rest it.
-   * @throws TrackNotFoundError, OccurrenceNotFoundError
+   * @throws PartNotFoundError, OccurrenceNotFoundError
    */
   async setPlacement(song: Song, partId: string, occurrence: number, plays: boolean, requestId?: string): Promise<Song> {
     return this.edit(song, `${plays ? "bringing" : "resting"} ${partId} in ${occurrence + 1}`, requestId, async () => {
@@ -343,15 +357,37 @@ export class SongService {
   }
 
   /**
-   * Drop a part from the song: its track, its slots and placements. The last track cannot go.
-   * @throws TrackNotFoundError, LastTrackError
+   * Drop a part from the song: its track, its slots and placements. The last part cannot go.
+   * @throws PartNotFoundError, LastPartError
    */
-  async removeTrack(song: Song, partId: string, requestId?: string): Promise<Song> {
+  async removePart(song: Song, partId: string, requestId?: string): Promise<Song> {
     return this.edit(song, `dropping ${partId}`, requestId, async () => {
-      const saved = await this.deps.songs.save(removeTrack(song, partId));
+      const saved = await this.deps.songs.save(removePart(song, partId));
       this.publish(saved);
       return saved;
     });
+  }
+
+  /**
+   * Bring a new part into the song, then search Splice for its slots and
+   * nothing else. Two steps because they are two activities: the edit is
+   * instant and saved before the slow search starts, so an abort mid-search
+   * (or a search that finds nothing) leaves the part in the song with empty
+   * slots, the same as a compose whose search failed. A part that plays
+   * nowhere yet has no slots, so nothing is searched.
+   * @throws InvalidPartError, OccurrenceNotFoundError
+   */
+  async addPart(song: Song, input: AddPartInput, signal: AbortSignal, requestId?: string): Promise<AddPartOutcome> {
+    const label = `${input.name?.trim() || input.role.trim()} (${input.role.trim()})`;
+    const added = await this.edit(song, `adding ${label}`, requestId, async () => {
+      const out = addPart(song, input);
+      const saved = await this.deps.songs.save(out.song);
+      this.publish(saved);
+      return { ...out, song: saved };
+    });
+    if (added.slotIds.length === 0) return { song: added.song, part: added.part, failedSlotIds: [] };
+    const searched = await this.resolve(added.song, signal, requestId, added.slotIds);
+    return { song: searched.song, part: added.part, failedSlotIds: searched.failedSlotIds };
   }
 
   // ---- Live ---------------------------------------------------------------
@@ -426,12 +462,16 @@ export class SongService {
   }
 
   /** Runs the steps without saying anything; `arrange` speaks, `download` speaks once for the lot. */
-  private runArrange(song: Song, signal: AbortSignal, update?: ActivityUpdate): Promise<ArrangeOutcome> {
+  private async runArrange(song: Song, signal: AbortSignal, update?: ActivityUpdate): Promise<ArrangeOutcome> {
     return arrangeSong(song, {
       ableton: this.deps.ableton,
       log: this.deps.log,
       signal,
       userPrompt: song.request.text,
+      // What this Live can remove or trim; the reconcile turns the rest into notes for the drummer.
+      can: await this.deps.ableton.capabilities({ userPrompt: song.request.text }),
+      // A clip is deleted only if it plays a file mate downloaded, on top of carrying the `[mate]` name.
+      isMateFile: underDir(this.deps.downloadsDir),
       onProgress: async (s) => this.publish(await this.deps.songs.save(s)),
       onSnapshot: (daw) => this.deps.store.setDaw(daw),
       // Every step is one call into Live, so this is the only honest progress there is: how far

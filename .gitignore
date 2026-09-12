@@ -6,3 +6,7 @@ dist/
 *.log
 .DS_Store
 .mate/
+__pycache__/
+ableton-mcp/.venv/
+ableton-mcp/dist/
+*.egg-info/

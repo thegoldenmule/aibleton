@@ -7,6 +7,7 @@ import { ScriptedBriefer } from "../src/songwriting/briefer/index.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
 import { BANDS_PER_NEW_GENRE } from "../src/songwriting/compose.ts";
 import { NoActiveSongError, SongAlreadyActiveError } from "../src/songwriting/service.ts";
+import type { Activity } from "@aibleton/protocol";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { FakeSongwriting, seedLibrary, songServiceHarness } from "./helpers/song-service.ts";
 
@@ -153,6 +154,75 @@ describe("SongService active song", () => {
     expect(await h.service.delete(song.id)).toBe(true);
     expect(h.service.current()).toBeNull();
     expect(await h.service.delete(song.id)).toBe(false);
+  });
+});
+
+describe("SongService.addPart", () => {
+  test("saves and publishes the part, then searches only its slots, as an edit followed by a resolve", async () => {
+    const h = await ready();
+    const song = (await h.service.compose({ text: "funky", signal: never })).song;
+    const picks = new Map(song.plan.slots.map((s) => [s.id, s.pickedUuid]));
+    const calls = (h.splice as unknown as { calls: { args: unknown[] }[] }).calls;
+    const before = calls.length;
+    const seen: (Activity | null)[] = [];
+    h.events.subscribe((e) => {
+      if (e.type === "activity.changed") seen.push(e.activity);
+    });
+
+    const out = await h.service.addPart(song, { role: "keys", name: "Rhodes", brief: "warm rhodes chords", occurrences: [1, 3] }, never);
+    expect(out.part.id).toBe("keys-rhodes");
+    expect(out.failedSlotIds).toEqual([]);
+    const slot = out.song.plan.slots.find((s) => s.id === "keys-rhodes:b")!;
+    expect(slot.candidates.length).toBeGreaterThan(0);
+    expect(slot.pickedUuid).toBe(slot.candidates[0]!.uuid);
+    // Same song on disk and in the app.
+    expect(await h.songs.get(song.id)).toEqual(out.song);
+    expect(h.store.getSong()).toEqual(out.song);
+    // Only the new slot was searched: every other pick is as it was, and every query was about keys.
+    for (const s of out.song.plan.slots.filter((s) => s.partId !== "keys-rhodes")) expect(s.pickedUuid).toBe(picks.get(s.id)!);
+    const queries = calls.slice(before).map((c) => String(c.args[0]));
+    expect(queries.length).toBeGreaterThan(0);
+    expect(queries.every((q) => /keys|rhodes/i.test(q))).toBe(true);
+    // The busy signal: the instant edit, then the search, then nothing.
+    const kinds = seen.map((a) => a?.kind ?? null);
+    expect(kinds[0]).toBe("edit");
+    expect(kinds).toContain("resolve");
+    expect(kinds.indexOf("resolve")).toBeGreaterThan(kinds.indexOf("edit"));
+    expect(kinds.at(-1)).toBeNull();
+    expect(seen.find((a) => a?.kind === "resolve")?.message).toBe("searching Splice for 1 slot");
+  });
+
+  test("a part that plays nowhere yet is saved with no slots and nothing is searched", async () => {
+    const h = await ready();
+    const song = (await h.service.compose({ text: "funky", signal: never })).song;
+    const calls = (h.splice as unknown as { calls: unknown[] }).calls;
+    const before = calls.length;
+    const seen: string[] = [];
+    h.events.subscribe((e) => {
+      if (e.type === "activity.changed" && e.activity) seen.push(e.activity.kind);
+    });
+    const out = await h.service.addPart(song, { role: "fx", occurrences: [] }, never);
+    expect(out.part.id).toBe("fx");
+    expect(out.song.plan.slots).toEqual(song.plan.slots);
+    expect(out.song.plan.tracks.at(-1)?.partId).toBe("fx");
+    expect(calls.length).toBe(before);
+    expect(seen).toEqual(["edit"]);
+    expect(await h.songs.get(song.id)).toEqual(out.song);
+  });
+
+  test("a search that fails leaves the part in the song and names its slots", async () => {
+    const h = await ready();
+    const song = (await h.service.compose({ text: "funky", signal: never })).song;
+    // Splice goes down between the compose and the add: the part still lands, its slots empty and named.
+    const down = new FakeSplice();
+    down.search = () => {
+      throw new Error("splice down");
+    };
+    (h.service as unknown as { deps: { splice: unknown } }).deps.splice = down;
+    const out = await h.service.addPart(song, { role: "keys" }, never);
+    expect(out.failedSlotIds.length).toBeGreaterThan(0);
+    expect(out.failedSlotIds.every((id) => id.startsWith("keys:"))).toBe(true);
+    expect((await h.songs.get(song.id))?.plan.tracks.some((t) => t.partId === "keys")).toBe(true);
   });
 });
 

@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { MidiNote, DawState } from "@aibleton/protocol";
+import { ALL_CAPABILITIES } from "@aibleton/protocol";
+import type { AbletonCapabilities, MidiNote, DawState } from "@aibleton/protocol";
 import type { AbletonPort, CallContext } from "../../src/ports/ableton/types.ts";
 import type { DownloadResult, SearchOptions, Sound, SplicePort, Stack } from "../../src/ports/splice/types.ts";
 
@@ -22,6 +23,8 @@ export class FakeAbleton implements AbletonPort {
   session: DawState = makeSession();
   failSnapshot: Error | null = null;
   failNext: Error | null = null;
+  /** What `capabilities()` answers; a test can turn the fork's tools off. */
+  caps: AbletonCapabilities = { ...ALL_CAPABILITIES };
   /** Methods that always throw. `failNext` can only fail the very next call, whichever it is. */
   readonly failOn = new Set<string>();
 
@@ -39,9 +42,28 @@ export class FakeAbleton implements AbletonPort {
     this.calls.push({ method: "getSnapshot", args: [] });
     return structuredClone(this.session);
   }
+  async capabilities(ctx?: CallContext): Promise<AbletonCapabilities> {
+    this.rec("capabilities", [], ctx);
+    return { ...this.caps };
+  }
   async createMidiTrack(index?: number, ctx?: CallContext): Promise<number> {
     this.rec("createMidiTrack", [index], ctx);
     return this.session.tracks.length;
+  }
+  async deleteTrack(track: number, ctx?: CallContext) {
+    this.rec("deleteTrack", [track], ctx);
+  }
+  async deleteArrangementClip(track: number, atBeat: number, name?: string, ctx?: CallContext) {
+    this.rec("deleteArrangementClip", name === undefined ? [track, atBeat] : [track, atBeat, name], ctx);
+    return { deleted: 1 };
+  }
+  async trimArrangementClip(track: number, atBeat: number, endBeat: number, ctx?: CallContext) {
+    this.rec("trimArrangementClip", [track, atBeat, endBeat], ctx);
+    return { endBeat };
+  }
+  async createScene(index = -1, ctx?: CallContext): Promise<number> {
+    this.rec("createScene", [index], ctx);
+    return index < 0 ? (this.session.tracks[0]?.clipSlots.length ?? 0) : index;
   }
   async createAudioTrack(name: string, ctx?: CallContext): Promise<number> {
     this.rec("createAudioTrack", [name], ctx);

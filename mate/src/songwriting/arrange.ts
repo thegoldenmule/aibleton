@@ -1,16 +1,18 @@
+import { resolve, sep } from "node:path";
 import { SongSchema, dawStatus } from "@aibleton/protocol";
-import type { ArrangeStep, DawStatus, DawState, Song } from "@aibleton/protocol";
+import type { AbletonCapabilities, ArrangeStep, DawStatus, DawState, Song } from "@aibleton/protocol";
 import type { Logger } from "../log.ts";
 import type { AbletonPort } from "../ports/ableton/types.ts";
 
 /**
- * Builds the song in the Live set: one audio track per part, the downloaded
- * sample of every slot in the scene for its section, and copies of it along
- * the arrangement. `dawStatus` (protocol) decides what is missing against a
- * fresh snapshot; this module only runs the steps, then looks again, until
- * nothing is left. Safe to call any time: it adds what is missing and touches
- * only tracks mate created. Live's MCP server cannot delete tracks or
- * arrangement clips, so nothing is ever removed.
+ * Reconciles the Live set with the song: one audio track per part, the
+ * downloaded sample of every slot in the scene for its section, copies of it
+ * along the arrangement — and, since the vendored ableton-mcp fork, the
+ * removal of what the song no longer wants: stale copies, rested occurrences,
+ * overrunning tails, a removed part's track. `dawStatus` (protocol) decides
+ * the steps against a fresh snapshot; this module only runs them, then looks
+ * again, until nothing is left. It touches only what carries `[mate]`, and
+ * deletes a clip only when its file is one mate downloaded (`isMateFile`).
  */
 
 export interface ArrangeDeps {
@@ -31,6 +33,13 @@ export interface ArrangeDeps {
   userPrompt?: string;
   /** Snapshot-and-step rounds before giving up; tracks, clips and placements each need one. */
   maxRounds?: number;
+  /** What the connected Live can do; defaults to everything. Missing capabilities become notes, not failures. */
+  can?: AbletonCapabilities;
+  /**
+   * Second guard on the two clip deletes, after the `[mate]` name: the clip's file must be one mate
+   * downloaded. A delete whose file is elsewhere (or unreported) is refused and recorded as failed.
+   */
+  isMateFile?: (path: string) => boolean;
 }
 
 export interface ArrangeFailure {
@@ -48,6 +57,12 @@ export interface ArrangeOutcome {
 
 const DEFAULT_ROUNDS = 4;
 
+/** `isMateFile` for a downloads directory: the path, resolved, lies inside it. */
+export function underDir(dir: string): (path: string) => boolean {
+  const root = resolve(dir) + sep;
+  return (path) => resolve(path).startsWith(root);
+}
+
 /** One line per step, for logs and the API. */
 export function describeStep(step: ArrangeStep): string {
   switch (step.type) {
@@ -59,10 +74,18 @@ export function describeStep(step: ArrangeStep): string {
       return `import ${step.slotId} into track ${step.track} scene ${step.scene}`;
     case "replaceClip":
       return `replace ${step.slotId} in track ${step.track} scene ${step.scene}`;
+    case "removeClip":
+      return `remove ${JSON.stringify(step.name)} from track ${step.track} scene ${step.scene}`;
+    case "deleteArrangementClip":
+      return `delete copy ${JSON.stringify(step.name)} at beat ${step.atBeat} on track ${step.track}`;
     case "placeClip":
       return `place ${step.slotId} at beat ${step.atBeat}`;
+    case "trimArrangementClip":
+      return `trim ${step.slotId} at beat ${step.atBeat} to end at ${step.endBeat}`;
     case "createLocator":
       return `locator ${step.name} at beat ${step.atBeat}`;
+    case "deleteTrack":
+      return `delete track ${JSON.stringify(step.name)} (index ${step.track})`;
   }
 }
 
@@ -76,7 +99,13 @@ export async function arrangeSong(song: Song, deps: ArrangeDeps): Promise<Arrang
   const look = async (): Promise<DawStatus> => {
     const snapshot = await deps.ableton.getSnapshot(ctx);
     deps.onSnapshot?.(snapshot);
-    return dawStatus(current, snapshot);
+    return dawStatus(current, snapshot, deps.can ? { can: deps.can } : {});
+  };
+
+  const guardFile = (path: string | null, what: string): void => {
+    if (!deps.isMateFile) return;
+    if (path === null) throw new Error(`refused: ${what} reports no file, so it cannot be shown to be mate's`);
+    if (!deps.isMateFile(path)) throw new Error(`refused: ${what} plays ${path}, which mate did not download`);
   };
 
   const run = async (step: ArrangeStep): Promise<void> => {
@@ -106,12 +135,32 @@ export async function arrangeSong(song: Song, deps: ArrangeDeps): Promise<Arrang
         }
         return;
       }
+      case "removeClip":
+        guardFile(step.path, `clip ${JSON.stringify(step.name)}`);
+        await ableton.deleteClip(step.track, step.scene, ctx);
+        return;
+      case "deleteArrangementClip":
+        guardFile(step.path, `copy ${JSON.stringify(step.name)} at beat ${step.atBeat}`);
+        await ableton.deleteArrangementClip(step.track, step.atBeat, step.name, ctx);
+        return;
       case "placeClip":
         await ableton.duplicateToArrangement(step.track, step.scene, step.atBeat, ctx);
+        return;
+      case "trimArrangementClip":
+        await ableton.trimArrangementClip(step.track, step.atBeat, step.endBeat, ctx);
         return;
       case "createLocator":
         await ableton.createLocator(step.name, step.atBeat, ctx);
         return;
+      case "deleteTrack": {
+        await ableton.deleteTrack(step.track, ctx);
+        current = SongSchema.parse({
+          ...current,
+          plan: { ...current.plan, retiredTracks: current.plan.retiredTracks.filter((n) => n !== step.name) },
+        });
+        await deps.onProgress(current);
+        return;
+      }
     }
   };
 
