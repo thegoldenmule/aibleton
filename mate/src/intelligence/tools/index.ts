@@ -54,7 +54,42 @@ export interface ToolContext {
 export function toolDefinitions(ctx: ToolContext = { songTools: false, hasSong: false }): Tool[] {
   const song = !ctx.songTools ? [] : ctx.hasSong ? [...SONG_READ_TOOLS, ...SONG_ACTION_TOOLS] : SONG_COMPOSE_TOOLS;
   const library = ctx.libraryTools ? [...LIBRARY_READ_TOOLS, ...LIBRARY_ACTION_TOOLS] : [];
-  return [...ABLETON_READ_TOOLS, ...SPLICE_READ_TOOLS, ...ABLETON_ACTION_TOOLS, ...SPLICE_ACTION_TOOLS, ...song, ...library, FOLLOW_UP_TOOL];
+  return capStrict([...ABLETON_READ_TOOLS, ...SPLICE_READ_TOOLS, ...ABLETON_ACTION_TOOLS, ...SPLICE_ACTION_TOOLS, ...song, ...library, FOLLOW_UP_TOOL]);
+}
+
+/**
+ * The API accepts at most this many tools marked `strict` in one request; a 21st is a 400 that
+ * abandons the turn (`Too many strict tools (23). The maximum number of strict tools supported is 20`
+ * was the fullest list, a typed request with a song active and the libraries on).
+ */
+export const MAX_STRICT_TOOLS = 20;
+
+function takesNoInput(tool: Tool): boolean {
+  const schema = tool.input_schema as { properties?: Record<string, unknown> };
+  return Object.keys(schema.properties ?? {}).length === 0;
+}
+
+/**
+ * Keep the request under the API's strict-tool cap. Strict mode guarantees the arguments validate,
+ * so it is worth nothing on a tool that takes no arguments: those lose the flag first, and only
+ * then the tail of the list. Deterministic in the list, so the same context still sends the same
+ * bytes and keeps its prompt-cache prefix. The definitions themselves stay strict — the list, not
+ * the tool, is what the cap is about, and the same tool may be one of 12 on a tick.
+ */
+function capStrict(tools: Tool[]): Tool[] {
+  let over = tools.filter((t) => t.strict).length - MAX_STRICT_TOOLS;
+  if (over <= 0) return tools;
+  const relaxed = new Set<string>();
+  for (const pass of [takesNoInput, () => true]) {
+    for (let i = tools.length - 1; i >= 0 && over > 0; i--) {
+      const t = tools[i]!;
+      if (t.strict && !relaxed.has(t.name) && pass(t)) {
+        relaxed.add(t.name);
+        over--;
+      }
+    }
+  }
+  return tools.map((t) => (relaxed.has(t.name) ? { ...t, strict: false } : t));
 }
 
 export function isReadOnlyTool(name: string): boolean {

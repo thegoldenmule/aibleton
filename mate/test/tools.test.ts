@@ -1,10 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { isReadOnlyTool, toolDefinitions, toolToAction } from "../src/intelligence/tools/index.ts";
+import { isReadOnlyTool, MAX_STRICT_TOOLS, toolDefinitions, toolToAction } from "../src/intelligence/tools/index.ts";
 
 const names = (ctx?: Parameters<typeof toolDefinitions>[0]) => toolDefinitions(ctx).map((t) => t.name);
 const SONG_EDIT = ["clear_active_song", "resolve_song", "pick_slot", "set_placement", "add_part", "remove_part", "arrange_song", "undo_last_change", "redo_last_change"];
 
 describe("toolDefinitions", () => {
+  test("no context sends more strict tools than the API accepts", () => {
+    // The fullest list — a typed request, a song active, the libraries on — carried 23 strict
+    // tools and the API answered 400 "Too many strict tools (23). The maximum ... is 20", which
+    // abandoned the turn. Strict validates arguments, so the tools that take none give it up first.
+    for (const songTools of [false, true]) for (const hasSong of [false, true]) for (const libraryTools of [false, true]) {
+      const tools = toolDefinitions({ songTools, hasSong, libraryTools });
+      const strict = tools.filter((t) => t.strict);
+      expect(strict.length).toBeLessThanOrEqual(MAX_STRICT_TOOLS);
+      // A strict tool must have a closed schema, or the API rejects the definition.
+      for (const t of strict) expect((t.input_schema as { additionalProperties?: boolean }).additionalProperties).toBe(false);
+    }
+    const full = toolDefinitions({ songTools: true, hasSong: true, libraryTools: true });
+    expect(full.filter((t) => t.strict).length).toBe(MAX_STRICT_TOOLS);
+    // Every tool that takes arguments kept its guarantee; only argument-less ones were relaxed.
+    for (const t of full) {
+      const props = Object.keys((t.input_schema as { properties?: object }).properties ?? {});
+      if (t.strict === false) expect(props).toEqual([]);
+    }
+    for (const n of ["pick_slot", "set_placement", "remove_part", "fire_clip", "delete_track", "get_slot_candidates"]) {
+      expect(full.find((t) => t.name === n)?.strict).toBe(true);
+    }
+    // The cap relaxes the list, never the definitions: on a tick the same tools are all strict.
+    expect(toolDefinitions().every((t) => t.strict !== false)).toBe(true);
+  });
+
   test("with no song, compose is the only song tool on offer", () => {
     const list = names({ songTools: true, hasSong: false });
     expect(list).toContain("compose_song");
