@@ -9,6 +9,24 @@ Two pieces run on your machine:
 
 Everything is TypeScript. `mate` runs on Bun.
 
+## The app
+
+The session: the song plan on the left, the conversation with your bandmate on the right, and every slot it filled from Splice in between.
+
+![The session view](docs/screenshots/session.png)
+
+Templates are song forms — letters, bar counts, and what each section is for.
+
+![The templates view](docs/screenshots/templates.png)
+
+Bands are line-ups: a named part per role, each with a sound to chase.
+
+![The bands view](docs/screenshots/bands.png)
+
+Recipes are what a genre usually sounds like, written by the model the first time you staff a band for it.
+
+![The recipes view](docs/screenshots/recipes.png)
+
 ## Layout
 
 ```
