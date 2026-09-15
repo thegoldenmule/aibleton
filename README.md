@@ -2,12 +2,13 @@
 
 An AI bandmate for practicing musicians, drummers first.
 
-Two pieces run on your machine:
+Three pieces run on your machine:
 
 - **`mate`** — a Bun/TypeScript service. It runs the intelligence loop (a state machine fed by a mailbox), exposes an HTTP API, talks to Ableton Live and Splice over MCP, and calls the Anthropic API for decisions.
 - **`app`** — a Next.js UI that reads mate's state and renders a stripped-down, non-realtime DAW view: tracks and what sits on them.
+- **`plugins/`** — audio plugins that load inside Live. The first is [**Hit**](plugins/hit/README.md), an audio trigger: put it on a drum track and every hit plays a bass note.
 
-Everything is TypeScript. `mate` runs on Bun.
+`mate` and `app` are TypeScript on Bun. Plugins are C++ (JUCE) with a TypeScript page for their UI.
 
 ## The app
 
@@ -40,6 +41,8 @@ aibleton/
     src/api/           Hono routes on Bun.serve
     test/              bun test suites (all offline)
   app/                 Next.js DAW view
+  plugins/             audio plugins, one directory each
+    hit/               Hit, a JUCE audio trigger (README inside); ui/ is its WebView page, a Bun workspace
   .mcp.json            Ableton MCP server config used by Claude Code (uvx --from ./ableton-mcp ableton-mcp)
   ableton-mcp/         vendored fork of ableton-mcp: server, Remote Script, installer (adds the delete/trim/scene tools)
 ```
@@ -53,6 +56,12 @@ The **brain** turns a session snapshot, a digest of the active song and the drum
 **Songs** are laid out and edited through one service (`songwriting/service.ts`), called both by the HTTP routes the app's buttons use and by the loop when the brain chooses a song tool — compose, resolve on Splice, pick a candidate, rest or bring in a part, drop a part, build in Live, or put the song away. Downloading is the exception: it spends Splice credits, so it stays behind the app's confirm and is never offered to the brain.
 
 **Ports** hide MCP. `AbletonPort` and `SplicePort` each have a real MCP adapter and a stub. Each port's mode is `auto | mcp | stub`; `auto` tries MCP at startup and falls back to the stub if that fails, so the whole stack runs with no Ableton, no Splice, and no API key.
+
+## Plugins
+
+Plugins live under `plugins/`, one directory each, and are built with CMake rather than Bun; only their UI pages are Bun workspaces. Each has its own README:
+
+- [`plugins/hit`](plugins/hit/README.md) — **Hit**, an audio trigger for drum tracks. `bun run hit:install` builds it and installs the VST3 and AU into `~/Library/Audio/Plug-Ins`.
 
 ## Running
 
