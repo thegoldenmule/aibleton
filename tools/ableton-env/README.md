@@ -20,6 +20,10 @@ why the first sync is staged rather than symmetric; see `syncthing.md`.
 
 ## First time, on each machine
 
+Machine two is the source of truth and its setup is ordered and mostly manual — it has
+its own walkthrough in [MACHINE-TWO.md](MACHINE-TWO.md). Read that rather than this
+section when setting up the MacBook Pro.
+
 ```bash
 bun run ableton-env:discover --write     # commit the report; the diff is the work
 bun run ableton-env:bootstrap            # brew bundle, syncthing, projects root, Hit
