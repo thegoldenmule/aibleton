@@ -2,6 +2,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "state/Parameters.h"
+
 // Hit: an audio trigger. Sits on a drum track, detects each hit, answers with a
 // bass note from its own engine and (VST3 only) a MIDI note out.
 class HitProcessor final : public juce::AudioProcessor {
@@ -32,6 +34,11 @@ public:
   void getStateInformation(juce::MemoryBlock& destData) override;
   void setStateInformation(const void* data, int sizeInBytes) override;
 
+  // The whole state: parameters plus the SAMPLE / STEPPER / PRESET children (state/StateTree.h).
+  juce::AudioProcessorValueTreeState apvts;
+
 private:
+  hit::param::Refs refs;
+
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(HitProcessor)
 };

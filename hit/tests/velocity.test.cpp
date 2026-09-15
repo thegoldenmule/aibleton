@@ -13,7 +13,7 @@ TEST_CASE("velocity spans min at the threshold to max at full scale", "[velocity
   CHECK(VelocityMap::map(0.0f, -20.0f, VelocityCurve::Linear, 30, 127) == 30);  // below the floor clamps
 }
 
-TEST_CASE("soft boosts quiet hits, hard suppresses them, fixed ignores them", "[velocity]") {
+TEST_CASE("soft boosts quiet hits; hard suppresses them; fixed ignores them", "[velocity]") {
   const float half = hit::dsp::dbToLin(-10.0f);
   const int linear = VelocityMap::map(half, -20.0f, VelocityCurve::Linear, 1, 127);
   CHECK(VelocityMap::map(half, -20.0f, VelocityCurve::Soft, 1, 127) > linear);

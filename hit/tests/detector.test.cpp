@@ -9,7 +9,7 @@
 using fixtures::run;
 using hit::dsp::Detector;
 
-TEST_CASE("one kick is one hit, reported at the end of the velocity window", "[detector]") {
+TEST_CASE("one kick is one hit; reported at the end of the velocity window", "[detector]") {
   const double fs = GENERATE(44100.0, 48000.0, 96000.0);
   auto sig = fixtures::silence(1.0, fs);
   const int onset = static_cast<int>(fs * 0.25);
@@ -107,7 +107,7 @@ TEST_CASE("retrigger blocks a flam inside the window and admits a roll stroke af
   CHECK(run(det, roll, 64).size() == 2);
 }
 
-TEST_CASE("a kick double re-arms on the rise, a long ringing tail does not", "[detector]") {
+TEST_CASE("a kick double re-arms on the rise; a long ringing tail does not", "[detector]") {
   const double fs = 48000.0;
   Detector det;
   det.prepare(fs);
@@ -210,7 +210,7 @@ TEST_CASE("velocity peaks grow with level", "[detector]") {
   for (size_t i = 1; i < hits.size(); ++i) CHECK(hits[i].peak > hits[i - 1].peak);
 }
 
-TEST_CASE("learn collects peaks at the floor, plays nothing, and suggests thresholds", "[detector][learn]") {
+TEST_CASE("learn collects peaks at the floor; plays nothing; and suggests thresholds", "[detector][learn]") {
   const double fs = 48000.0;
   auto sig = fixtures::silence(2.0, fs);
   for (int i = 0; i < 9; ++i) fixtures::addDecayingSine(sig, 4000 + i * 9000, 60.0, fs, -12.0f, 30.0f);

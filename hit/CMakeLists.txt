@@ -78,14 +78,33 @@ if(HIT_BUILD_TESTS)
     GIT_SHALLOW    TRUE)
   FetchContent_MakeAvailable(Catch2)
 
+  list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+  include(CTest)
+  include(Catch)
+
+  # hit_tests: the JUCE-free core (dsp/, midi/), seconds to build.
   file(GLOB HIT_TEST_SOURCES CONFIGURE_DEPENDS tests/*.test.cpp)
+  list(FILTER HIT_TEST_SOURCES EXCLUDE REGEX "tests/juce_.*")
   add_executable(hit_tests ${HIT_TEST_SOURCES})
   target_include_directories(hit_tests PRIVATE tests)
   target_link_libraries(hit_tests PRIVATE hit_core Catch2::Catch2WithMain)
   target_compile_options(hit_tests PRIVATE -Wall -Wextra -Wpedantic)
-
-  list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
-  include(CTest)
-  include(Catch)
   catch_discover_tests(hit_tests)
+
+  # hit_juce_tests: the processor, state and engine, against real JUCE modules.
+  file(GLOB HIT_JUCE_TEST_SOURCES CONFIGURE_DEPENDS tests/juce_*.test.cpp)
+  juce_add_console_app(hit_juce_tests PRODUCT_NAME "hit_juce_tests")
+  target_sources(hit_juce_tests PRIVATE ${HIT_JUCE_TEST_SOURCES} tests/juce_main.cpp src/PluginProcessor.cpp)
+  target_include_directories(hit_juce_tests PRIVATE src tests)
+  target_compile_definitions(hit_juce_tests PRIVATE
+    HIT_NO_PLUGIN_ENTRY=1
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_MODAL_LOOPS_PERMITTED=0
+    HIT_UI_IDS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ui/src/bridge/ids.ts")
+  target_link_libraries(hit_juce_tests PRIVATE
+    hit_core Catch2::Catch2
+    juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp
+    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+  catch_discover_tests(hit_juce_tests)
 endif()
