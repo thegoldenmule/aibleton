@@ -10,4 +10,4 @@ dist/
 *.tsbuildinfo
 .DS_Store
 docs/
-hit/build*/
+plugins/*/build*/

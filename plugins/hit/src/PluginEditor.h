@@ -9,7 +9,7 @@
 #include "PluginProcessor.h"
 #include "WebBridge.h"
 
-// The editor is a WebView showing the page under hit/ui. It exists only while
+// The editor is a WebView showing the page under plugins/hit/ui. It exists only while
 // the window is open; everything it shows comes from the proc.
 class HitEditor final : public juce::AudioProcessorEditor, private juce::Timer, private juce::ValueTree::Listener {
 public:

@@ -5,7 +5,7 @@
 #include <vector>
 
 // Presets. Factory presets are detector presets embedded from
-// hit/presets/factory/*.json: they set the det.* and vel.* parameters and carry
+// plugins/hit/presets/factory/*.json: they set the det.* and vel.* parameters and carry
 // a suggested sound applied only on request, so switching drums never throws
 // away the drummer's sample. User presets are the whole state, saved as JSON in
 // ~/Library/Audio/Presets/Golden Mule/Hit/<name>.hitpreset.

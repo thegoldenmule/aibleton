@@ -10,4 +10,4 @@ __pycache__/
 ableton-mcp/.venv/
 ableton-mcp/dist/
 *.egg-info/
-hit/build*/
+plugins/*/build*/

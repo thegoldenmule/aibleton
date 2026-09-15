@@ -38,7 +38,7 @@ file(GLOB HIT_FACTORY_PRESETS CONFIGURE_DEPENDS presets/factory/*.json)
 juce_add_binary_data(HitPresets NAMESPACE HitPresetsData HEADER_NAME HitPresetsData.h SOURCES ${HIT_FACTORY_PRESETS})
 set_target_properties(HitPresets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
-# The editor page: built by Vite from hit/ui, embedded as HitUiData. Fixed
+# The editor page: built by Vite from plugins/hit/ui, embedded as HitUiData. Fixed
 # output names (vite.config.ts) let CMake know the files at configure time.
 set(HIT_UI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ui)
 set(HIT_UI_FILES ${HIT_UI_DIR}/dist/index.html ${HIT_UI_DIR}/dist/assets/index.js ${HIT_UI_DIR}/dist/assets/index.css)

@@ -1,4 +1,4 @@
-// Parameter ids, mirrored from hit/src/state/Parameters.h. A C++ test
+// Parameter ids, mirrored from plugins/hit/src/state/Parameters.h. A C++ test
 // (tests/state.test.cpp) fails if the two lists differ.
 export const ids = {
   detLowHz: "det.lowHz",

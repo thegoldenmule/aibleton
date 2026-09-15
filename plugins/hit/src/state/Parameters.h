@@ -10,7 +10,7 @@
 
 namespace hit::param {
 
-// Every parameter id, in one place. hit/ui/src/bridge/ids.ts mirrors this list
+// Every parameter id, in one place. plugins/hit/ui/src/bridge/ids.ts mirrors this list
 // and a test keeps the two identical.
 namespace id {
 constexpr const char* detLowHz = "det.lowHz";
