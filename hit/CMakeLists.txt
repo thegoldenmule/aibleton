@@ -33,6 +33,11 @@ add_library(hit_core INTERFACE)
 target_include_directories(hit_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(hit_core INTERFACE cxx_std_17)
 
+# Factory presets, embedded. NAMESPACE keeps them apart from the UI bundle's BinaryData.
+file(GLOB HIT_FACTORY_PRESETS CONFIGURE_DEPENDS presets/factory/*.json)
+juce_add_binary_data(HitPresets NAMESPACE HitPresetsData HEADER_NAME HitPresetsData.h SOURCES ${HIT_FACTORY_PRESETS})
+set_target_properties(HitPresets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+
 juce_add_plugin(Hit
   COMPANY_NAME "Golden Mule"
   PLUGIN_MANUFACTURER_CODE GldM
@@ -51,7 +56,8 @@ juce_add_plugin(Hit
   COPY_PLUGIN_AFTER_BUILD TRUE)           # -> ~/Library/Audio/Plug-Ins/{VST3,Components}
 
 target_sources(Hit PRIVATE
-  src/PluginProcessor.cpp)
+  src/PluginProcessor.cpp
+  src/state/Presets.cpp)
 
 target_compile_definitions(Hit PUBLIC
   JUCE_WEB_BROWSER=1
@@ -63,6 +69,7 @@ target_compile_definitions(Hit PUBLIC
 target_link_libraries(Hit
   PRIVATE
     hit_core
+    HitPresets
     juce::juce_audio_utils
     juce::juce_dsp
     juce::juce_gui_extra
@@ -94,7 +101,7 @@ if(HIT_BUILD_TESTS)
   # hit_juce_tests: the processor, state and engine, against real JUCE modules.
   file(GLOB HIT_JUCE_TEST_SOURCES CONFIGURE_DEPENDS tests/juce_*.test.cpp)
   juce_add_console_app(hit_juce_tests PRODUCT_NAME "hit_juce_tests")
-  target_sources(hit_juce_tests PRIVATE ${HIT_JUCE_TEST_SOURCES} tests/juce_main.cpp src/PluginProcessor.cpp)
+  target_sources(hit_juce_tests PRIVATE ${HIT_JUCE_TEST_SOURCES} tests/juce_main.cpp src/PluginProcessor.cpp src/state/Presets.cpp)
   target_include_directories(hit_juce_tests PRIVATE src tests)
   target_compile_definitions(hit_juce_tests PRIVATE
     HIT_NO_PLUGIN_ENTRY=1
@@ -103,7 +110,7 @@ if(HIT_BUILD_TESTS)
     JUCE_MODAL_LOOPS_PERMITTED=0
     HIT_UI_IDS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ui/src/bridge/ids.ts")
   target_link_libraries(hit_juce_tests PRIVATE
-    hit_core Catch2::Catch2
+    hit_core HitPresets Catch2::Catch2
     juce::juce_audio_processors juce::juce_audio_formats juce::juce_audio_utils juce::juce_dsp
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
   catch_discover_tests(hit_juce_tests)

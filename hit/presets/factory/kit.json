@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "kind": "detector",
+  "slug": "kit",
+  "name": "Kit / generic",
+  "description": "A whole-kit mic or anything else. Wide band; leans on the bleed guard.",
+  "params": {
+    "det.lowHz": 40,
+    "det.highHz": 4000,
+    "det.open": -24,
+    "det.close": -36,
+    "det.attack": 0.5,
+    "det.release": 40,
+    "det.hold": 30,
+    "det.retrig": 40,
+    "det.rearm": 6,
+    "det.velWin": 3,
+    "det.bleed": 0.4,
+    "det.rejectOn": 0,
+    "det.rejectLow": 2000,
+    "det.rejectHigh": 5000,
+    "det.rejectRatio": 8,
+    "det.lookahead": 0,
+    "vel.curve": 1,
+    "vel.min": 30,
+    "vel.max": 127
+  },
+  "sound": {
+    "eng.mode": 1,
+    "eng.wave": 0,
+    "eng.lpf": 400,
+    "eng.drop": 12,
+    "eng.a": 1,
+    "eng.d": 400,
+    "eng.s": 0,
+    "eng.r": 80,
+    "eng.pitch": 0
+  }
+}

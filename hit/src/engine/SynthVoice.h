@@ -32,6 +32,7 @@ public:
 
   void setCurrentPlaybackSampleRate(double fs) override {
     SynthesiserVoice::setCurrentPlaybackSampleRate(fs);
+    if (fs <= 0.0) return;  // Synthesiser::addVoice passes 0 before prepare
     adsr.setSampleRate(fs);
     // The pitch drop settles in about 60 ms, whatever the decay.
     dropCoef = static_cast<float>(std::exp(-1.0 / (0.06 * fs)));

@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "kind": "detector",
+  "slug": "snare",
+  "name": "Snare",
+  "description": "Snare top mic. Wide band takes the crack for a fast fire; kick bleed is 30 dB down at the band's edge.",
+  "params": {
+    "det.lowHz": 150,
+    "det.highHz": 4000,
+    "det.open": -18,
+    "det.close": -30,
+    "det.attack": 0.3,
+    "det.release": 25,
+    "det.hold": 25,
+    "det.retrig": 28,
+    "det.rearm": 6,
+    "det.velWin": 2,
+    "det.bleed": 0.4,
+    "det.rejectOn": 0,
+    "det.rejectLow": 2000,
+    "det.rejectHigh": 5000,
+    "det.rejectRatio": 8,
+    "det.lookahead": 0,
+    "vel.curve": 0,
+    "vel.min": 30,
+    "vel.max": 127
+  },
+  "sound": {
+    "eng.mode": 1,
+    "eng.wave": 2,
+    "eng.lpf": 900,
+    "eng.drop": 0,
+    "eng.a": 1,
+    "eng.d": 180,
+    "eng.s": 0,
+    "eng.r": 60,
+    "eng.pitch": 0
+  }
+}

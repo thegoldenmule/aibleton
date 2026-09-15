@@ -108,7 +108,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
 
   AudioProcessorValueTreeState::ParameterLayout layout;
   layout.add(
-      f(id::detLowHz, "Band Low", logRange(20.0f, 2000.0f), 40.0f, "Hz"),
+      f(id::detLowHz, "Band Low", logRange(20.0f, 10000.0f), 40.0f, "Hz"),
       f(id::detHighHz, "Band High", logRange(60.0f, 20000.0f), 160.0f, "Hz"),
       f(id::detOpen, "Open", {-60.0f, 0.0f, 0.1f}, -20.0f, "dB"),
       f(id::detClose, "Close", {-70.0f, 0.0f, 0.1f}, -32.0f, "dB"),

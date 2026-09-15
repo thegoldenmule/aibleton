@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "kind": "detector",
+  "slug": "racktom",
+  "name": "Rack tom",
+  "description": "Rack tom. Band around the fundamental; the bleed guard does most of the work against the snare.",
+  "params": {
+    "det.lowHz": 80,
+    "det.highHz": 400,
+    "det.open": -20,
+    "det.close": -32,
+    "det.attack": 0.5,
+    "det.release": 50,
+    "det.hold": 50,
+    "det.retrig": 45,
+    "det.rearm": 4,
+    "det.velWin": 3,
+    "det.bleed": 0.5,
+    "det.rejectOn": 0,
+    "det.rejectLow": 2000,
+    "det.rejectHigh": 5000,
+    "det.rejectRatio": 8,
+    "det.lookahead": 0,
+    "vel.curve": 1,
+    "vel.min": 30,
+    "vel.max": 127
+  },
+  "sound": {
+    "eng.mode": 1,
+    "eng.wave": 0,
+    "eng.lpf": 600,
+    "eng.drop": 6,
+    "eng.a": 1,
+    "eng.d": 250,
+    "eng.s": 0,
+    "eng.r": 120,
+    "eng.pitch": 12
+  }
+}

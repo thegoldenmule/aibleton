@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "kind": "detector",
+  "slug": "hihat",
+  "name": "Hi-hat",
+  "description": "Hi-hat. Band above the snare wires; everything short so 16ths at 180 clear.",
+  "params": {
+    "det.lowHz": 5000,
+    "det.highHz": 12000,
+    "det.open": -26,
+    "det.close": -36,
+    "det.attack": 0.2,
+    "det.release": 20,
+    "det.hold": 15,
+    "det.retrig": 35,
+    "det.rearm": 6,
+    "det.velWin": 2,
+    "det.bleed": 0.3,
+    "det.rejectOn": 0,
+    "det.rejectLow": 2000,
+    "det.rejectHigh": 5000,
+    "det.rejectRatio": 8,
+    "det.lookahead": 0,
+    "vel.curve": 2,
+    "vel.min": 30,
+    "vel.max": 127
+  },
+  "sound": {
+    "eng.mode": 1,
+    "eng.wave": 1,
+    "eng.lpf": 2000,
+    "eng.drop": 0,
+    "eng.a": 1,
+    "eng.d": 60,
+    "eng.s": 0,
+    "eng.r": 40,
+    "eng.pitch": 24
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "kind": "detector",
+  "slug": "kick",
+  "name": "Kick",
+  "description": "Kick drum, close mic. Band on the fundamental; snare bleed sits an octave above the band's top.",
+  "params": {
+    "det.lowHz": 40,
+    "det.highHz": 160,
+    "det.open": -20,
+    "det.close": -32,
+    "det.attack": 0.5,
+    "det.release": 40,
+    "det.hold": 40,
+    "det.retrig": 50,
+    "det.rearm": 4,
+    "det.velWin": 4,
+    "det.bleed": 0.3,
+    "det.rejectOn": 0,
+    "det.rejectLow": 2000,
+    "det.rejectHigh": 5000,
+    "det.rejectRatio": 8,
+    "det.lookahead": 0,
+    "vel.curve": 1,
+    "vel.min": 30,
+    "vel.max": 127
+  },
+  "sound": {
+    "eng.mode": 1,
+    "eng.wave": 0,
+    "eng.lpf": 300,
+    "eng.drop": 12,
+    "eng.a": 1,
+    "eng.d": 400,
+    "eng.s": 0,
+    "eng.r": 80,
+    "eng.pitch": 0
+  }
+}

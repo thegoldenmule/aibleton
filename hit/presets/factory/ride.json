@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "kind": "detector",
+  "slug": "ride",
+  "name": "Ride",
+  "description": "Ride cymbal. Quiet source, so the thresholds sit lower; band on the ping.",
+  "params": {
+    "det.lowHz": 2000,
+    "det.highHz": 6000,
+    "det.open": -30,
+    "det.close": -40,
+    "det.attack": 0.3,
+    "det.release": 60,
+    "det.hold": 40,
+    "det.retrig": 45,
+    "det.rearm": 6,
+    "det.velWin": 3,
+    "det.bleed": 0.5,
+    "det.rejectOn": 0,
+    "det.rejectLow": 2000,
+    "det.rejectHigh": 5000,
+    "det.rejectRatio": 8,
+    "det.lookahead": 0,
+    "vel.curve": 0,
+    "vel.min": 30,
+    "vel.max": 127
+  },
+  "sound": {
+    "eng.mode": 1,
+    "eng.wave": 1,
+    "eng.lpf": 1500,
+    "eng.drop": 0,
+    "eng.a": 1,
+    "eng.d": 120,
+    "eng.s": 0,
+    "eng.r": 80,
+    "eng.pitch": 12
+  }
+}

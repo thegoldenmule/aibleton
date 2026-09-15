@@ -45,8 +45,8 @@ TEST_CASE("state round-trips through getStateInformation with its children", "[s
 
   HitProcessor b;
   b.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
-  CHECK(b.apvts.getRawParameterValue(hit::param::id::detOpen)->load() == -33.0f);
-  CHECK(b.apvts.getRawParameterValue(hit::param::id::stepMode)->load() == 3.0f);
+  CHECK(juce::exactlyEqual(b.apvts.getRawParameterValue(hit::param::id::detOpen)->load(), -33.0f));
+  CHECK(juce::exactlyEqual(b.apvts.getRawParameterValue(hit::param::id::stepMode)->load(), 3.0f));
   CHECK(hit::state::offsets(b.apvts.state) == "0 5 -7");
   CHECK(hit::state::samplePath(b.apvts.state) == "/tmp/kick.wav");
   CHECK(hit::state::versionOf(b.apvts.state) == hit::state::kStateVersion);
