@@ -29,7 +29,7 @@ rules exist — the authority is Syncthing's Global vs Local State and a checksu
 
 ```
 user-library          3 files     296K  /Users/benjaminjordan/Music/Ableton/User Library
-projects              - files        -  /Users/benjaminjordan/Music/Ableton/Projects
+projects              0 files       0B  /Users/benjaminjordan/Music/Ableton/Projects
 splice               48 files     104M  /Users/benjaminjordan/Splice
 ```
 
@@ -39,7 +39,7 @@ silent one-sided data loss.
 
 ```
 User Library   0
-Projects       -
+Projects       0
 Splice         0
 ```
 
@@ -80,4 +80,6 @@ Strays to move in before the folder is shared. Not a guess at where projects liv
 
 ## Syncthing
 
-- NOT INSTALLED
+- syncthing v2.1.5 "Hafnium Hornet" (go1.27.1 darwin-arm64) brew@Tahoe-arm64.local 2026-09-08 06:57:55 UTC [noupgrade]
+- brew service: started
+- UI on 8384: answering
