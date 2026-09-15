@@ -88,7 +88,8 @@ done
 printf '    UI: http://127.0.0.1:8384\n'
 # Printing our own id is not automating pairing: you still ferry it across and consent on
 # both ends. It just saves a trip through Actions > Show ID.
-ID="$(syncthing --device-id 2>/dev/null || true)"
+# `device-id` is the 2.x subcommand; `--device-id` was the 1.x flag. Try both.
+ID="$(syncthing device-id 2>/dev/null || syncthing --device-id 2>/dev/null || true)"
 if [ -n "$ID" ]; then
   printf '    this machine: %s\n' "$ID"
 else
