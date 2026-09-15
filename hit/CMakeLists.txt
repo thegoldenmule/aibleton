@@ -78,8 +78,9 @@ if(HIT_BUILD_TESTS)
     GIT_SHALLOW    TRUE)
   FetchContent_MakeAvailable(Catch2)
 
-  add_executable(hit_tests
-    tests/smoke.test.cpp)
+  file(GLOB HIT_TEST_SOURCES CONFIGURE_DEPENDS tests/*.test.cpp)
+  add_executable(hit_tests ${HIT_TEST_SOURCES})
+  target_include_directories(hit_tests PRIVATE tests)
   target_link_libraries(hit_tests PRIVATE hit_core Catch2::Catch2WithMain)
   target_compile_options(hit_tests PRIVATE -Wall -Wextra -Wpedantic)
 
