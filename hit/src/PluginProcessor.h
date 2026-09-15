@@ -13,6 +13,7 @@
 #include "engine/Engine.h"
 #include "midi/NoteScheduler.h"
 #include "state/Parameters.h"
+#include "state/Presets.h"
 
 // Hit: an audio trigger. Sits on a drum track, detects each hit, answers with a
 // bass note from its own engine and (VST3 only) a MIDI note out.
@@ -63,6 +64,8 @@ public:
   juce::AudioProcessorValueTreeState apvts;
   // What the audio thread tells the editor.
   HitFifo fifo;
+  // Factory and user presets (message thread).
+  hit::presets::Manager presets;
 
 private:
   // ValueTree::Listener

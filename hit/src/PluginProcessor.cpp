@@ -1,5 +1,9 @@
 #include "PluginProcessor.h"
 
+#if !defined(HIT_NO_PLUGIN_ENTRY)
+#include "PluginEditor.h"
+#endif
+
 #include "dsp/Units.h"
 #include "dsp/VelocityMap.h"
 #include "state/StateTree.h"
@@ -16,6 +20,7 @@ HitProcessor::HitProcessor()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "Hit", hit::param::createLayout()),
+      presets(apvts),
       refs(apvts) {
   formats.registerBasicFormats();
   hit::state::ensure(apvts.state);
@@ -206,8 +211,13 @@ void HitProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::
 
 // ---------------------------------------------------------------- editor / info
 
+#if defined(HIT_NO_PLUGIN_ENTRY)
 juce::AudioProcessorEditor* HitProcessor::createEditor() { return nullptr; }
 bool HitProcessor::hasEditor() const { return false; }
+#else
+juce::AudioProcessorEditor* HitProcessor::createEditor() { return new HitEditor(*this); }
+bool HitProcessor::hasEditor() const { return true; }
+#endif
 
 const juce::String HitProcessor::getName() const { return "Hit"; }
 bool HitProcessor::acceptsMidi() const { return false; }
@@ -238,6 +248,7 @@ void HitProcessor::setStateInformation(const void* data, int sizeInBytes) {
   apvts.replaceState(tree);
   attachToState();
   applyStateToEngine();
+  presets.snapshot();
   triggerAsyncUpdate();
 }
 

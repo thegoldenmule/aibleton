@@ -76,16 +76,18 @@ inline const juce::StringArray kEngineModeNames{"Sample", "Synth", "MIDI only"};
 inline const juce::StringArray kWaveNames{"Sine", "Triangle", "Saw"};
 inline const juce::StringArray kNoteOffNames{"Fixed length", "Until next hit", "On gate close"};
 
-inline juce::NormalisableRange<float> logRange(float lo, float hi) {
-  return {lo, hi, [lo, hi](float, float, float v) { return lo * std::pow(hi / lo, v); },
-          [lo, hi](float, float, float v) { return std::log(v / lo) / std::log(hi / lo); }};
+// Skewed ranges rather than lambda-mapped ones: the WebView page rebuilds the
+// scaled value from start/end/skew, so the mapping has to be expressible that way.
+inline juce::NormalisableRange<float> logRange(float lo, float hi, float step = 0.0f) {
+  juce::NormalisableRange<float> r(lo, hi, step);
+  r.setSkewForCentre(std::sqrt(lo * hi));
+  return r;
 }
 
-inline juce::NormalisableRange<float> logRangeWithZero(float hi, float knee) {
-  // 0 at the bottom, then log from `knee` to `hi`: for times that may be off.
-  return {0.0f, hi,
-          [hi, knee](float, float, float v) { return v <= 0.0f ? 0.0f : knee * std::pow(hi / knee, v); },
-          [hi, knee](float, float, float v) { return v <= 0.0f ? 0.0f : std::log(std::max(v, knee) / knee) / std::log(hi / knee); }};
+inline juce::NormalisableRange<float> logRangeWithZero(float hi, float centre, float step = 0.0f) {
+  juce::NormalisableRange<float> r(0.0f, hi, step);
+  r.setSkewForCentre(centre);
+  return r;
 }
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
@@ -114,7 +116,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
       f(id::detClose, "Close", {-70.0f, 0.0f, 0.1f}, -32.0f, "dB"),
       f(id::detAttack, "Attack", logRange(0.1f, 10.0f), 0.5f, "ms"),
       f(id::detRelease, "Release", logRange(5.0f, 500.0f), 40.0f, "ms"),
-      f(id::detHold, "Hold", logRangeWithZero(300.0f, 1.0f), 40.0f, "ms"),
+      f(id::detHold, "Hold", logRangeWithZero(300.0f, 30.0f), 40.0f, "ms"),
       f(id::detRetrig, "Retrigger", logRange(5.0f, 500.0f), 50.0f, "ms"),
       f(id::detRearm, "Re-arm Rise", {0.0f, 24.0f, 0.1f}, 4.0f, "dB"),
       f(id::detVelWin, "Vel Window", {0.0f, 10.0f, 0.1f}, 4.0f, "ms"),
@@ -129,7 +131,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
       i(id::velMax, "Velocity Max", 1, 127, 127),
       i(id::stepRoot, "Root", 24, 72, 36),
       c(id::stepMode, "Step Mode", kStepModeNames, 0),
-      f(id::stepIdleReset, "Idle Reset", logRangeWithZero(10000.0f, 100.0f), 2000.0f, "ms"),
+      f(id::stepIdleReset, "Idle Reset", logRangeWithZero(10000.0f, 1000.0f), 2000.0f, "ms"),
       c(id::engMode, "Engine", kEngineModeNames, 1),
       f(id::engLevel, "Level", {-60.0f, 6.0f, 0.1f}, 0.0f, "dB"),
       f(id::engMix, "Dry", {0.0f, 100.0f, 1.0f}, 100.0f, "%"),
@@ -137,7 +139,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
       c(id::engWave, "Wave", kWaveNames, 0),
       f(id::engLpf, "Filter", logRange(50.0f, 20000.0f), 800.0f, "Hz"),
       f(id::engDrop, "Pitch Drop", {0.0f, 24.0f, 0.5f}, 12.0f, "st"),
-      f(id::engA, "Attack", logRangeWithZero(2000.0f, 0.5f), 1.0f, "ms"),
+      f(id::engA, "Attack", logRangeWithZero(2000.0f, 30.0f), 1.0f, "ms"),
       f(id::engD, "Decay", logRange(1.0f, 2000.0f), 300.0f, "ms"),
       f(id::engS, "Sustain", {0.0f, 1.0f, 0.01f}, 0.0f, ""),
       f(id::engR, "Release", logRange(1.0f, 2000.0f), 80.0f, "ms"),

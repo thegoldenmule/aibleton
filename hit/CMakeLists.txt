@@ -38,6 +38,23 @@ file(GLOB HIT_FACTORY_PRESETS CONFIGURE_DEPENDS presets/factory/*.json)
 juce_add_binary_data(HitPresets NAMESPACE HitPresetsData HEADER_NAME HitPresetsData.h SOURCES ${HIT_FACTORY_PRESETS})
 set_target_properties(HitPresets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
+# The editor page: built by Vite from hit/ui, embedded as HitUiData. Fixed
+# output names (vite.config.ts) let CMake know the files at configure time.
+set(HIT_UI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ui)
+set(HIT_UI_FILES ${HIT_UI_DIR}/dist/index.html ${HIT_UI_DIR}/dist/assets/index.js ${HIT_UI_DIR}/dist/assets/index.css)
+file(GLOB_RECURSE HIT_UI_SOURCES CONFIGURE_DEPENDS ${HIT_UI_DIR}/src/*)
+list(APPEND HIT_UI_SOURCES ${HIT_UI_DIR}/index.html ${HIT_UI_DIR}/vite.config.ts ${HIT_UI_DIR}/package.json)
+find_program(BUN_EXECUTABLE bun REQUIRED)
+add_custom_command(OUTPUT ${HIT_UI_FILES}
+  COMMAND ${BUN_EXECUTABLE} run --cwd ${HIT_UI_DIR} build
+  DEPENDS ${HIT_UI_SOURCES}
+  COMMENT "Building the Hit editor page (vite)"
+  VERBATIM)
+add_custom_target(HitUiBuild DEPENDS ${HIT_UI_FILES})
+juce_add_binary_data(HitUi NAMESPACE HitUiData HEADER_NAME HitUiData.h SOURCES ${HIT_UI_FILES})
+add_dependencies(HitUi HitUiBuild)
+set_target_properties(HitUi PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+
 juce_add_plugin(Hit
   COMPANY_NAME "Golden Mule"
   PLUGIN_MANUFACTURER_CODE GldM
@@ -57,6 +74,8 @@ juce_add_plugin(Hit
 
 target_sources(Hit PRIVATE
   src/PluginProcessor.cpp
+  src/PluginEditor.cpp
+  src/WebBridge.cpp
   src/state/Presets.cpp)
 
 target_compile_definitions(Hit PUBLIC
@@ -70,6 +89,7 @@ target_link_libraries(Hit
   PRIVATE
     hit_core
     HitPresets
+    HitUi
     juce::juce_audio_utils
     juce::juce_dsp
     juce::juce_gui_extra
