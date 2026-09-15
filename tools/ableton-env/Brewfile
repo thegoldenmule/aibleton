@@ -16,4 +16,7 @@ brew "ninja"
 
 # The Splice desktop app. It owns ~/Splice and installs its own AU/VST3 components into
 # /Library/Audio/Plug-Ins. Drag-install, no installer package, no sudo.
-cask "splice"
+#
+# adopt: both machines already have Splice.app installed by hand, outside Homebrew. Without
+# this, brew refuses rather than taking over the existing app.
+cask "splice", args: { adopt: true }
