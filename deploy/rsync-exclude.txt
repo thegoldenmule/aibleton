@@ -10,4 +10,5 @@ dist/
 *.tsbuildinfo
 .DS_Store
 docs/
+/tools/
 plugins/*/build*/

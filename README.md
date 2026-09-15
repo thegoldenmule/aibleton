@@ -45,6 +45,7 @@ aibleton/
     hit/               Hit, a JUCE audio trigger (README inside); ui/ is its WebView page, a Bun workspace
   .mcp.json            Ableton MCP server config used by Claude Code (uvx --from ./ableton-mcp ableton-mcp)
   ableton-mcp/         vendored fork of ableton-mcp: server, Remote Script, installer (adds the delete/trim/scene tools)
+  tools/ableton-env/   two-machine Ableton setup: Brewfile, Syncthing folders, Live prefs capture/deploy
 ```
 
 ## How it works

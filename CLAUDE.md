@@ -6,6 +6,7 @@ AI bandmate for practicing musicians, drummers first. Bun-workspaces monorepo, a
 - `app/` — Next.js (app router, Tailwind 4) stripped-down DAW view. Non-realtime: it re-renders on mate's SSE events only.
 - `packages/protocol/` — `@aibleton/protocol`: zod schemas + types shared by mate and app. Raw TS, consumed via Next `transpilePackages`.
 - `plugins/hit/` — **Hit**, a JUCE 9 audio-trigger plugin (VST3 + AU + Standalone, C++17, CMake) whose editor is a WebView page in the Bun workspace `plugins/hit/ui/` (Vite + React 19 + Tailwind 4). Not a TS workspace itself; reached through the `hit:*` root scripts. `plugins/` is where every plugin goes, one directory each. See "Hit plugin" below.
+- `tools/ableton-env/` — provisioning for the two Macs this repo is developed on: a Brewfile, a Syncthing folder set for the User Library, projects and `~/Splice`, and capture/deploy of Live's preferences. Shell only, no workspace; reached through the `ableton-env:*` root scripts. Preferences are **seeded, never synced** — Live rewrites them whenever one changes and again on quit, so a Syncthing folder over them makes the two machines overwrite each other's audio settings forever. See `tools/ableton-env/README.md`.
 
 ## Commands
 
@@ -20,6 +21,10 @@ bun run hit:configure && bun run hit:build   # the plugin; installs into ~/Libra
 bun run hit:test                             # Catch2 via CTest: hit_tests (JUCE-free dsp) + hit_juce_tests
 bun run hit:validate                         # pluginval strictness 5 on both formats + auval
 bun run hit:ui                               # the editor page alone in a browser (mock state) on :5173
+bun run ableton-env:discover --write         # this Mac -> tools/ableton-env/machines/<host>.md
+bun run ableton-env:bootstrap                # brew bundle, syncthing service, Hit, the manual checklist
+bun run ableton-env:capture-prefs            # Live prefs -> prefs/ (refuses while Live is running)
+bun run ableton-env:deploy-prefs             # prefs/ -> Live, backing up first (same refusal)
 ```
 
 Env vars are documented in `.env.example`. Modes per dependency: `MATE_ABLETON`/`MATE_SPLICE` = `auto | mcp | stub`, `MATE_BRAIN` = `auto | anthropic | scripted`. `auto` tries the real thing at startup and falls back to the stub with a logged reason; `GET /adapters` reports what is live.
