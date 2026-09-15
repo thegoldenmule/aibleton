@@ -104,7 +104,7 @@ if(HIT_BUILD_TESTS)
     HIT_UI_IDS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/ui/src/bridge/ids.ts")
   target_link_libraries(hit_juce_tests PRIVATE
     hit_core Catch2::Catch2
-    juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp
+    juce::juce_audio_processors juce::juce_audio_formats juce::juce_audio_utils juce::juce_dsp
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
   catch_discover_tests(hit_juce_tests)
 endif()

@@ -95,8 +95,11 @@ public:
 
   // Processes n mono samples; writes up to maxHits hits, each with the offset
   // (within this block) at which the note should start. Returns the count.
-  int process(const float* in, int n, Hit* out, int maxHits) {
+  // `firstClose`, when given, receives the offset at which the gate first closed
+  // in this block, or -1.
+  int process(const float* in, int n, Hit* out, int maxHits, int* firstClose = nullptr) {
     int count = 0;
+    if (firstClose) *firstClose = -1;
     for (int i = 0; i < n; ++i) {
       const float x = in[i];
       const float e = env.process(band.process(x));
@@ -118,8 +121,10 @@ public:
       if (open) {
         // Still ringing: a new stroke is a sharp rise within the rise window.
         // The held-peak envelope of a decaying tail never rises.
-        if (--holdRemaining <= 0 && e < closeLin) open = false;
-        else if (sinceLast >= retriggerSamples && e > openLin && e > eBefore * rearmRatio) fire = true;
+        if (--holdRemaining <= 0 && e < closeLin) {
+          open = false;
+          if (firstClose && *firstClose < 0) *firstClose = i;
+        } else if (sinceLast >= retriggerSamples && e > openLin && e > eBefore * rearmRatio) fire = true;
       } else {
         // A hit is an upward crossing of the threshold while rising: a tail that
         // ripples above the threshold without first dropping below it is not one.

@@ -187,13 +187,15 @@ inline hit::dsp::DetectorParams detectorParams(const Refs& r) {
 }
 
 inline bool operator==(const hit::dsp::DetectorParams& a, const hit::dsp::DetectorParams& b) {
-  return a.lowHz == b.lowHz && a.highHz == b.highHz && a.openDb == b.openDb && a.closeDb == b.closeDb &&
-         a.attackMs == b.attackMs && a.releaseMs == b.releaseMs && a.holdMs == b.holdMs && a.retriggerMs == b.retriggerMs &&
-         a.rearmDb == b.rearmDb && a.riseWindowMs == b.riseWindowMs && a.smoothMs == b.smoothMs &&
-         a.velocityWindowMs == b.velocityWindowMs && a.bleedGuard == b.bleedGuard &&
-         a.recentPeakDecayMs == b.recentPeakDecayMs && a.rejectEnabled == b.rejectEnabled &&
-         a.rejectLowHz == b.rejectLowHz && a.rejectHighHz == b.rejectHighHz && a.rejectRatio == b.rejectRatio &&
-         a.bandStages == b.bandStages;
+  using juce::exactlyEqual;
+  return exactlyEqual(a.lowHz, b.lowHz) && exactlyEqual(a.highHz, b.highHz) && exactlyEqual(a.openDb, b.openDb) &&
+         exactlyEqual(a.closeDb, b.closeDb) && exactlyEqual(a.attackMs, b.attackMs) && exactlyEqual(a.releaseMs, b.releaseMs) &&
+         exactlyEqual(a.holdMs, b.holdMs) && exactlyEqual(a.retriggerMs, b.retriggerMs) && exactlyEqual(a.rearmDb, b.rearmDb) &&
+         exactlyEqual(a.riseWindowMs, b.riseWindowMs) && exactlyEqual(a.smoothMs, b.smoothMs) &&
+         exactlyEqual(a.velocityWindowMs, b.velocityWindowMs) && exactlyEqual(a.bleedGuard, b.bleedGuard) &&
+         exactlyEqual(a.recentPeakDecayMs, b.recentPeakDecayMs) && a.rejectEnabled == b.rejectEnabled &&
+         exactlyEqual(a.rejectLowHz, b.rejectLowHz) && exactlyEqual(a.rejectHighHz, b.rejectHighHz) &&
+         exactlyEqual(a.rejectRatio, b.rejectRatio) && a.bandStages == b.bandStages;
 }
 inline bool operator!=(const hit::dsp::DetectorParams& a, const hit::dsp::DetectorParams& b) { return !(a == b); }
 
