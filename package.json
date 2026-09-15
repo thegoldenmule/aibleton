@@ -4,14 +4,20 @@
   "workspaces": [
     "mate",
     "app",
-    "packages/*"
+    "packages/*",
+    "hit/ui"
   ],
   "scripts": {
     "dev": "bun run --filter mate --filter app dev",
     "dev:mate": "bun run --cwd mate dev",
     "dev:app": "bun run --cwd app dev",
     "test": "bun run --cwd mate test",
-    "typecheck": "bun run --cwd packages/protocol typecheck && bun run --cwd mate typecheck && bun run --cwd app typecheck",
-    "ableton:install-script": "./ableton-mcp/install-remote-script.sh"
+    "typecheck": "bun run --cwd packages/protocol typecheck && bun run --cwd mate typecheck && bun run --cwd app typecheck && bun run --cwd hit/ui typecheck",
+    "ableton:install-script": "./ableton-mcp/install-remote-script.sh",
+    "hit:configure": "cmake -S hit -B hit/build -G Ninja -DCMAKE_BUILD_TYPE=Debug",
+    "hit:build": "cmake --build hit/build",
+    "hit:test": "ctest --test-dir hit/build --output-on-failure",
+    "hit:validate": "PV=/Applications/pluginval.app/Contents/MacOS/pluginval; \"$PV\" --strictness-level 5 --validate \"$HOME/Library/Audio/Plug-Ins/VST3/Hit.vst3\" && \"$PV\" --strictness-level 5 --validate \"$HOME/Library/Audio/Plug-Ins/Components/Hit.component\" && auval -strict -v aufx 'Hit!' GldM",
+    "hit:ui": "bun run --cwd hit/ui dev"
   }
 }
