@@ -1,0 +1,19 @@
+# Installed by bin/bootstrap.sh with `brew bundle`. Everything here goes onto BOTH machines,
+# unattended. Anything needing a licence, a login, or a .pkg with a sudo prompt belongs in
+# plugins.md instead — a Brewfile is an assertion about machine state, not a wish list.
+
+# The daemon, not the menu-bar app. `brew services` owns it, it upgrades with everything else,
+# and there is no GUI to click through. The bare cask name `syncthing` now redirects to the
+# renamed cask `syncthing-app`, which bundles its own daemon and would fight brew services —
+# installing both corrupts the shared config and database. The `brew` keyword is what stops
+# that from ever resolving.
+brew "syncthing"
+
+# Hit's toolchain. Hit is built from plugins/hit in this repo, not installed from a cask, and
+# a machine without it opens every set that uses it with a disabled-plugin placeholder.
+brew "cmake"
+brew "ninja"
+
+# The Splice desktop app. It owns ~/Splice and installs its own AU/VST3 components into
+# /Library/Audio/Plug-Ins. Drag-install, no installer package, no sudo.
+cask "splice"
