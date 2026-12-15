@@ -103,7 +103,11 @@ export class McpSpliceAdapter implements SplicePort {
       this.opts.log.warn(`searching Splice for ${page.fileName} failed; answering from its page alone: ${err instanceof Error ? err.message : String(err)}`);
     }
     const hit = hits.find((s) => s.uuid === page.catalogUuid || s.url.toLowerCase().includes(hash));
-    const sound: Sound = { ...(hit ?? soundFromPage(page)), ...(page.packTitle ? { packTitle: page.packTitle } : {}) };
+    const sound: Sound = {
+      ...(hit ?? soundFromPage(page)),
+      ...(page.packTitle ? { packTitle: page.packTitle } : {}),
+      ...(page.genres.length ? { genres: page.genres } : {}),
+    };
     if (this.looked.size >= LOOKUP_CACHE_SIZE) this.looked.delete(this.looked.keys().next().value!);
     this.looked.set(hash, sound);
     return sound;

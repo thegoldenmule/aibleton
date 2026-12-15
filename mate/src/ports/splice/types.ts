@@ -20,6 +20,12 @@ export interface Sound {
    * the pack itself. Informational; bans still key on `pack`.
    */
   packTitle?: string;
+  /**
+   * The sample's genre tags, as the sample page files them ("soul", "rnb", "neo soul"). Only a
+   * looked-up sound has them: search hits carry a flat tag list with no taxonomy. What a song built
+   * on this sound is staffed for.
+   */
+  genres?: string[];
 }
 
 export interface SearchOptions {

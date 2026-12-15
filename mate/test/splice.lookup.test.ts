@@ -46,6 +46,7 @@ describe("parseSamplePage", () => {
       key: { root: "C#", mode: "minor" },
       type: "loop",
       tags: ["soul", "rnb", "neo soul", "songstarters"],
+      genres: ["soul", "rnb", "neo soul"],
       label: "Origin Sound",
       packTitle: "under my skin - soulful rnb",
     });
@@ -104,6 +105,7 @@ describe("McpSpliceAdapter.lookupSound", () => {
       type: "loop",
       pack: "Origin Sound",
       packTitle: "under my skin - soulful rnb",
+      genres: ["soul", "rnb", "neo soul"],
       tags: ["soul", "rnb", "neo soul", "songstarters"],
       url: `https://splice.com/sounds/sample/${HASH}/os-ums-133-songstarter-closure-c-m-wav`,
     });

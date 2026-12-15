@@ -22,6 +22,8 @@ export interface SamplePage {
   key: SoundKey | null;
   type: "loop" | "oneshot";
   tags: string[];
+  /** The tags the page files under its "Genre" taxonomy, in page order. */
+  genres: string[];
   /** The provider, which is what MCP calls the pack ("Origin Sound"). */
   label: string;
   /** The pack's own title ("under my skin - soulful rnb"), which MCP never gives. */
@@ -39,7 +41,7 @@ interface PageAsset {
   chord_type?: unknown;
   asset_category_slug?: unknown;
   catalog_uuid?: unknown;
-  tags?: { label?: unknown }[];
+  tags?: { label?: unknown; taxonomy?: { name?: unknown } }[];
   parents?: { items?: { name?: unknown; provider?: { name?: unknown } }[] };
 }
 
@@ -80,6 +82,10 @@ export function parseSamplePage(html: string): SamplePage | null {
     key: keyRoot ? parseKey(mode ? `${keyRoot} ${mode}` : keyRoot) : null,
     type: /one/i.test(str(asset.asset_category_slug) ?? "") ? "oneshot" : "loop",
     tags: (asset.tags ?? []).map((t) => str(t?.label)).filter((t): t is string => t !== null),
+    genres: (asset.tags ?? [])
+      .filter((t) => /^genre$/i.test(str(t?.taxonomy?.name) ?? ""))
+      .map((t) => str(t?.label))
+      .filter((t): t is string => t !== null),
     label: str(pack?.provider?.name) ?? "",
     packTitle: str(pack?.name),
   };
