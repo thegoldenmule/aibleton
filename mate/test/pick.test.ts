@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Band, Template } from "@aibleton/protocol";
-import { EmptyLibraryError, bpmHint, genreKeysIn, matchesGenre, pickBand, pickTemplate, rolesIn, tokenize } from "../src/songwriting/pick.ts";
+import { EmptyLibraryError, barsHint, bpmHint, genreKeysIn, matchesGenre, pickBand, pickTemplate, rolesIn, tokenize } from "../src/songwriting/pick.ts";
 
 function band(id: string, genre: string | null, roles: string[]): Band {
   return {
@@ -60,6 +60,15 @@ describe("tokenize and hints", () => {
     expect(bpmHint(tokenize("slow burner"))).toBe(80);
     expect(bpmHint(tokenize("year 2024 vibes"))).toBeNull();
     expect(bpmHint(tokenize("no tempo here"))).toBeNull();
+  });
+
+  test("bars hint reads a length word about the song, not one about a section or a loop", () => {
+    expect(barsHint(tokenize("a short funk tune"))).toBe(32);
+    expect(barsHint(tokenize("an epic one"))).toBe(96);
+    expect(barsHint(tokenize("a last chorus and a short outro that fades back to the Rhodes"))).toBeNull();
+    expect(barsHint(tokenize("long fills, short little intro"))).toBeNull();
+    expect(barsHint(tokenize("a short outro, but a long song overall"))).toBe(96);
+    expect(barsHint(tokenize("no length here"))).toBeNull();
   });
 });
 

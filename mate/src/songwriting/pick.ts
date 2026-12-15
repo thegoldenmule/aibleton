@@ -141,11 +141,25 @@ export function bpmHint(tokens: readonly string[]): number | null {
   return null;
 }
 
-/** Total bars the request implies, from a length word. */
+/**
+ * Words naming a piece of a song rather than the song: a length word right
+ * before one ("a short outro", "long fills") is about that piece.
+ */
+const PART_OF_A_SONG = new Set([
+  "intro", "outro", "verse", "verses", "chorus", "choruses", "bridge", "breakdown", "break", "breaks",
+  "fill", "fills", "solo", "solos", "section", "sections", "part", "parts", "hook", "drop", "build",
+  "buildup", "coda", "interlude", "ending", "tag", "pre", "prechorus", "loop", "loops", "sample", "samples",
+  "clip", "clips", "phrase", "phrases", "lick", "licks", "stab", "stabs", "hit", "hits", "pause", "gap",
+]);
+
+/** How far past a length word to look for the piece it describes ("a short little outro"). */
+const LENGTH_REACH = 2;
+
+/** Total bars the request implies, from a length word about the song itself. */
 export function barsHint(tokens: readonly string[]): number | null {
-  const set = new Set(tokens);
+  const aboutTheSong = (i: number) => !tokens.slice(i + 1, i + 1 + LENGTH_REACH).some((t) => PART_OF_A_SONG.has(t));
   for (const entry of LENGTH_WORDS) {
-    if (entry.words.some((w) => set.has(w))) return entry.bars;
+    if (tokens.some((t, i) => entry.words.includes(t) && aboutTheSong(i))) return entry.bars;
   }
   return null;
 }
