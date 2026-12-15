@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { clipRefKey, ROLES, sampleSlotId, slotDownloaded, type AddPartRequest, type ClipRef, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
+import { clipRefKey, ROLES, sampleSlotId, songAnchor, slotDownloaded, type AddPartRequest, type ClipRef, type DawPlacementStatus, type DawSlotStatus, type DawStatus, type Placement, type SampleSlot, type Song } from "@aibleton/protocol";
 import { letterClass } from "./FormStrip";
 import { roleClass } from "./BandRoster";
 import { shortName } from "../lib/format";
@@ -69,6 +69,7 @@ export function SongArrangement({
       .finally(() => setAdding(false));
   };
   const slotById = new Map(plan.slots.map((s) => [s.id, s]));
+  const anchored = songAnchor(song);
   const dawSlot = new Map(daw.slots.map((s) => [s.slotId, s]));
   const dawTrack = new Map(daw.tracks.map((t) => [t.partId, t]));
   const dawPlacements = new Map<string, DawPlacementStatus[]>();
@@ -131,6 +132,17 @@ export function SongArrangement({
                   <span className="truncate text-sm font-medium" title={track.name}>
                     {track.name}
                   </span>
+                  {anchored?.partId === track.partId ? (
+                    <a
+                      href={anchored.anchor.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="shrink-0 rounded-sm border border-accent/60 px-1 text-[9px] font-semibold uppercase tracking-wide text-accent"
+                      title={`The song is built on this sound: ${anchored.anchor.fileName}`}
+                    >
+                      linked
+                    </a>
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className={`rounded-sm border px-1 text-[10px] font-semibold ${roleClass(track.role)}`}>{track.role}</span>
