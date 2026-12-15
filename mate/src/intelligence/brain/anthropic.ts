@@ -78,7 +78,7 @@ export class AnthropicBrain implements Brain {
     });
     // Deterministic, before the model sees a word: a link pasted into a request is read here rather
     // than left to the model, which once called one a pack page and composed around a guess.
-    const linked = input.userText ? await this.lookUpLinks(input.userText, hooks) : [];
+    const linked = input.userText ? await this.lookUpLinks(input.userText, hooks, signal) : [];
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: renderInput(input, linked) }];
     const actions: Action[] = [];
     let followUp: Decision["followUp"];
@@ -154,15 +154,17 @@ export class AnthropicBrain implements Brain {
   }
 
   /** Every sample link in the request, looked up; at most a few, since each is a page fetch and a search. */
-  private async lookUpLinks(text: string, hooks: BrainHooks): Promise<LinkedSound[]> {
+  private async lookUpLinks(text: string, hooks: BrainHooks, signal: AbortSignal): Promise<LinkedSound[]> {
     const out: LinkedSound[] = [];
     for (const link of parseSpliceSampleUrls(text).slice(0, MAX_LINKS)) {
       let entry: LinkedSound;
       try {
-        const sound = await this.opts.splice.lookupSound(link.url);
-        entry = sound ? { url: link.url, sound } : { url: link.url, sound: null, error: "Splice has no sample at that link" };
+        const sound = await this.opts.splice.lookupSound(link.url, { signal });
+        entry = sound ? { url: link.url, sound } : { url: link.url, sound: null, error: "Splice has no sample at that link", failure: "no-sample" };
       } catch (err) {
-        entry = { url: link.url, sound: null, error: err instanceof Error ? err.message : String(err) };
+        // A cancelled turn is not a link that could not be read.
+        if (signal.aborted) throw err;
+        entry = { url: link.url, sound: null, error: err instanceof Error ? err.message : String(err), failure: "unreadable" };
       }
       hooks.onRead?.({ tool: "splice_lookup", args: { url: link.url }, ok: entry.sound !== null, detail: entry.sound ? entry.sound.fileName : (entry.error ?? "") });
       out.push(entry);
@@ -226,6 +228,12 @@ export interface LinkedSound {
   url: string;
   sound: Sound | null;
   error?: string;
+  /**
+   * Why `sound` is null: `no-sample` when Splice says the link names nothing (a dead link — ask
+   * for the file name), `unreadable` when Splice could not be asked or read (try again; the link
+   * may be fine). Absent reads as `no-sample`.
+   */
+  failure?: "no-sample" | "unreadable";
 }
 
 /** A sound as the model reads it: Splice's fields plus whole bars at 4/4, without the noise. */
@@ -262,6 +270,9 @@ export function withLinkedSound(actions: Action[], linked: readonly LinkedSound[
  */
 export function renderLinkedSounds(linked: readonly LinkedSound[]): string {
   const lines = linked.map((l, i) => {
+    if (!l.sound && l.failure === "unreadable") {
+      return `${i + 1}. ${l.url} — Splice could not be read just now (${l.error ?? "no answer"}); the link itself may be fine. Say so and suggest trying again in a minute; do not guess what it is, and do not call the link dead.`;
+    }
     if (!l.sound) return `${i + 1}. ${l.url} — could not be read (${l.error ?? "no sample there"}). Say so and ask for the file name; do not guess what it is.`;
     const d = describeSound(l.sound);
     const facts = [d.type, d.bpm !== null ? `${d.bpm} bpm` : "no tempo", d.key ?? "no key", d.bars !== null ? `${d.bars} bars` : null, d.durationSec !== null ? `${d.durationSec}s` : null]

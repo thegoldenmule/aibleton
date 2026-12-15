@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AnthropicBrain, renderInput, renderLinkedSounds, withLinkedSound, type LinkedSound } from "../src/intelligence/brain/anthropic.ts";
+import { demoScript } from "../src/intelligence/brain/index.ts";
 import type { BrainInput, ToolRead } from "../src/intelligence/brain/types.ts";
+import { linkedSoundAnswer } from "../src/intelligence/effects.ts";
+import { LinkedSoundError } from "../src/songwriting/service.ts";
 import { silentLogger } from "../src/log.ts";
 import type { Sound } from "../src/ports/splice/types.ts";
 import { FakeAbleton, FakeSplice, makeSession } from "./helpers/fakes.ts";
@@ -143,5 +146,48 @@ describe("AnthropicBrain and links", () => {
     expect(firstUserText(requests[0]!)).toContain("could not be read");
     expect(reads).toEqual([{ tool: "splice_lookup", args: { url: LINK }, ok: false, detail: "Splice has no sample at that link" }]);
     expect(decision.actions).toEqual([{ type: "composeSong", text: "neo soul" }]);
+  });
+});
+
+describe("when Splice, not the link, is the problem", () => {
+  test("an unreadable link is worded as Splice being unreadable, never as a dead link", () => {
+    const text = renderLinkedSounds([{ url: LINK, sound: null, error: "Splice's sample page could not be read", failure: "unreadable" }]);
+    expect(text).toContain("Splice could not be read just now");
+    expect(text).toContain("do not call the link dead");
+    expect(text).not.toContain("ask for the file name");
+  });
+
+  test("a lookup that throws is unreadable; a cancelled turn is not swallowed as one", async () => {
+    const splice = new FakeSplice();
+    splice.lookupSound = async () => {
+      throw new Error("Splice's sample page could not be read (its layout may have changed)");
+    };
+    const { brain: b, requests } = brain(splice, [() => ({ content: [] })]);
+    await b.decide(input(), new AbortController().signal);
+    expect(firstUserText(requests[0]!)).toContain("Splice could not be read just now");
+
+    const ac = new AbortController();
+    const slow = new FakeSplice();
+    slow.lookupSound = async (_ref, opts) => {
+      ac.abort();
+      if (opts?.signal?.aborted) throw new Error("aborted");
+      return null;
+    };
+    const cancelled = brain(slow, []);
+    await expect(cancelled.brain.decide(input(), ac.signal)).rejects.toThrow("aborted");
+    expect(cancelled.requests).toHaveLength(0);
+  });
+
+  test("the scripted brain builds on a pasted link too", () => {
+    const decision = demoScript()(input()) as { actions: unknown[] };
+    expect(decision.actions).toEqual([{ type: "composeSong", text: `I want a song based on ${LINK}`, basedOn: LINK }]);
+    expect((demoScript()(input({ userText: "a funk tune" })) as { actions: unknown[] }).actions).toEqual([{ type: "composeSong", text: "a funk tune" }]);
+  });
+
+  test("applyOne's answer gives the next step that fits the failure", () => {
+    expect(linkedSoundAnswer(new LinkedSoundError(LINK, "HTTP 503", "unavailable"))).toContain("trying again in a minute");
+    expect(linkedSoundAnswer(new LinkedSoundError(LINK, "HTTP 503", "unavailable"))).not.toContain("file name");
+    expect(linkedSoundAnswer(new LinkedSoundError(LINK, "no sample", "unknown"))).toContain("ask for the file name");
+    expect(linkedSoundAnswer(new LinkedSoundError(LINK, "a one-shot", "not-a-loop"))).toContain("ask for a loop");
   });
 });

@@ -263,7 +263,7 @@ export class EffectRunner {
           });
         } catch (err) {
           // A link that names no sound is an answer to give the drummer, not a failed turn; nothing was composed.
-          if (err instanceof LinkedSoundError) return `${err.message}; nothing was composed — ask for the file name`;
+          if (err instanceof LinkedSoundError) return linkedSoundAnswer(err);
           throw err;
         }
         const { plan } = out.song;
@@ -437,4 +437,14 @@ function trim(text: string, max: number): string {
 /** The detail for a Live removal the connected Remote Script cannot do: what, and what to install. */
 function cannotInLive(what: string, tool: string): string {
   return `Live's remote script cannot ${what} (install the 1.8.0 script from ableton-mcp/, which adds ${tool}); nothing was changed`;
+}
+
+/**
+ * What the brain is told when a compose could not be built on its link, so it gives the drummer the
+ * right next step: a dead link wants the file name, an unreachable Splice wants a minute and a retry.
+ */
+export function linkedSoundAnswer(err: LinkedSoundError): string {
+  if (err.kind === "unavailable") return `${err.message}; nothing was composed — Splice could not be reached or read, so say so and suggest trying again in a minute (the link may be fine)`;
+  if (err.kind === "not-a-loop") return `${err.message}; nothing was composed — a song is built on a loop, so ask for a loop instead`;
+  return `${err.message}; nothing was composed — ask for the file name`;
 }

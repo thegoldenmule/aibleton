@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { Song } from "@aibleton/protocol";
+import { parseSpliceSampleUrls, type Song } from "@aibleton/protocol";
 import type { BrainMode } from "../../config.ts";
 import type { Logger } from "../../log.ts";
 import type { AbletonPort } from "../../ports/ableton/types.ts";
@@ -44,9 +44,11 @@ export function demoScript(): (input: BrainInput) => Decision {
       return { message: "Running without an LLM, so I'm just watching the session. Set MATE_BRAIN=anthropic with credentials to let me play along.", actions: [] };
     }
     if (!input.song) {
+      // A pasted sample link is what the song is built on, with or without a model to say so.
+      const link = parseSpliceSampleUrls(input.userText)[0];
       return {
         message: `Laying out “${input.userText}”. I'm running without an LLM, so the brief is the scripted one — set MATE_BRAIN=anthropic to have the model write it.`,
-        actions: [{ type: "composeSong", text: input.userText }],
+        actions: [{ type: "composeSong", text: input.userText, ...(link ? { basedOn: link.url } : {}) }],
       };
     }
     return {
