@@ -187,7 +187,7 @@ describe("resolveSong", () => {
     expect(drums.candidates[0]?.fileName.toLowerCase()).not.toContain("fill");
     for (const call of splice.calls) {
       expect(call.method).toBe("searchSounds");
-      expect(call.args[1]).toEqual({ bpmMin: 100, bpmMax: 120, type: "loop" });
+      expect(call.args[1]).toMatchObject({ bpmMin: 100, bpmMax: 120, type: "loop" });
     }
     // Untouched fields survive the round trip through the schema.
     expect({ ...resolved, plan: { ...resolved.plan, slots: [] } }).toEqual({ ...song, plan: { ...song.plan, slots: [] } });

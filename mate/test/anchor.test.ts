@@ -216,7 +216,8 @@ describe("resolving a song built on a sound", () => {
     const slot = first.song.plan.slots.find((s) => s.id === "full-mix-songstarter:a")!;
     expect(slot.candidates.map((c) => c.uuid)).toEqual([anchor.uuid, alike.uuid]);
     expect(slot.pickedUuid).toBe(anchor.uuid);
-    expect(splice.calls.filter((c) => c.method === "similarSounds").map((c) => c.args[0])).toEqual([anchor.uuid, anchor.uuid]);
+    // Both of its slots ask the same question, so Splice is asked it once.
+    expect(splice.calls.filter((c) => c.method === "similarSounds").map((c) => c.args[0])).toEqual([anchor.uuid]);
     // The anchor's part asks no text query of its own.
     expect(splice.calls.filter((c) => c.method === "searchSounds").every((c) => !String(c.args[0]).includes("songstarter"))).toBe(true);
 

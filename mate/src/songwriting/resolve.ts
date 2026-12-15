@@ -2,6 +2,7 @@ import { FULL_MIX_ROLE, KEY_ROOTS, SongSchema, anchorCandidate, beatsPerBar, key
 import type { KeyMode, MusicalKey, SampleSlot, Song, SongAnchor, SoundKey, SpliceCandidate, TimeSignature } from "@aibleton/protocol";
 import { mapLimit } from "../core/async.ts";
 import type { Logger } from "../log.ts";
+import { isRateLimited } from "../ports/splice/throttle.ts";
 import type { Sound, SplicePort } from "../ports/splice/types.ts";
 
 /**
@@ -286,6 +287,24 @@ function packScore(ctx: SlotContext, sound: Pick<Sound, "pack">): number {
   return pack && sound.pack.trim().toLowerCase() === pack ? SAME_PACK_SCORE : 0;
 }
 
+/** The roles a sound's tags and file name name, by `ROLE_WORDS`; empty when it names none. */
+export function rolesOf(sound: Pick<Sound, "tags" | "fileName">): Set<string> {
+  const hay = new Set([...sound.tags.flatMap(tokens), ...tokens(sound.fileName)]);
+  const roles = new Set<string>();
+  for (const [role, words] of Object.entries(ROLE_WORDS)) if (words.some((w) => hay.has(w))) roles.add(role);
+  return roles;
+}
+
+/**
+ * Whether a hit from `find_compatible_sounds` may stand for this slot's role. Its query steers
+ * weakly — "percussion grooves" comes back mostly synths — so a hit that names some other role and
+ * never this one is dropped; a hit that names no role at all is left to the scoring.
+ */
+export function fitsRole(ctx: Pick<SlotContext, "role">, sound: Pick<Sound, "tags" | "fileName">): boolean {
+  const roles = rolesOf(sound);
+  return roles.size === 0 || roles.has(ctx.role);
+}
+
 /** Score a sound for a slot; `hits` is how many of the slot's queries returned it. */
 export function scoreSound(ctx: SlotContext, sound: Sound, hits = 1): number {
   let score = bpmScore(sound, ctx.slot.bpm);
@@ -367,8 +386,19 @@ export interface ResolveDeps {
 
 export interface ResolveResult {
   song: Song;
-  /** Slots whose every query failed; their previous candidates are kept. */
+  /**
+   * Slots this search found nothing for — every query failed, or answered nothing usable. Their
+   * previous candidates are kept, less any a ban now covers (a banned pick never survives).
+   */
   failedSlotIds: string[];
+  /**
+   * The failed slots that found nothing because Splice **refused** at least one of their searches
+   * (rate limit, outage) — not because there was nothing to find. A subset of `failedSlotIds`; the
+   * drummer is told to search again, where "found nothing" would mean try other words.
+   */
+  refusedSlotIds: string[];
+  /** True when any refusal was Splice's per-minute limit, so the answer can say "wait a minute". */
+  rateLimited: boolean;
 }
 
 /** Which uuid a slot should download after a fresh set of candidates. */
@@ -402,28 +432,59 @@ interface SearchJob {
 }
 
 /**
+ * One Splice call per distinct question within a resolve. The slots of one part ask the same
+ * compatible question, the anchor's slots the same similar one, and parts often share text
+ * queries; Splice allows 60 calls a minute, so asking each once is what keeps a song's search
+ * inside it. A failed call is shared too: every slot that asked it sees the failure.
+ */
+type Ask = (key: string, run: () => Promise<Sound[]>) => Promise<Sound[]>;
+
+function memo(): Ask {
+  const asked = new Map<string, Promise<Sound[]>>();
+  return (key, run) => {
+    let p = asked.get(key);
+    if (!p) {
+      p = run();
+      asked.set(key, p);
+    }
+    return p;
+  };
+}
+
+/**
  * The searches for one slot. A plain slot asks Splice its short text queries. A song built on a
  * sound searches around it: the slots of the part that plays it ask for sounds *like* it (its
  * alternatives — the anchor itself is pinned, not searched for), and every other slot gives up its
  * last text query for one asking Splice what fits *with* it. A compatible hit Splice would have to
  * pitch to fit is dropped: nothing in Live will pitch it for us, so it would not fit as downloaded.
  */
-function slotSearches(ctx: SlotContext, slotIndex: number, splice: ResolveDeps["splice"]): SearchJob[] {
+function slotSearches(ctx: SlotContext, slotIndex: number, splice: ResolveDeps["splice"], ask: Ask, signal: AbortSignal): SearchJob[] {
   const range = { bpmMin: ctx.slot.bpm.min, bpmMax: ctx.slot.bpm.max, type: "loop" as const };
+  const opts = { ...range, signal };
+  const at = `${range.bpmMin}-${range.bpmMax}`;
   const anchor = ctx.anchor;
   if (anchor && ctx.playsAnchor) {
     const similar = splice.similarSounds?.bind(splice);
-    return similar ? [{ slotIndex, what: `sounds like ${anchor.fileName}`, run: () => similar(anchor.uuid, { ...range, allowSamePack: true }) }] : [];
+    return similar
+      ? [{ slotIndex, what: `sounds like ${anchor.fileName}`, run: () => ask(`similar|${anchor.uuid}|${at}`, () => similar(anchor.uuid, { ...opts, allowSamePack: true })) }]
+      : [];
   }
   const compatible = anchor ? splice.compatibleSounds?.bind(splice) : undefined;
   const queries = composeQueries(ctx).slice(0, compatible ? MAX_QUERIES_PER_SLOT - 1 : MAX_QUERIES_PER_SLOT);
-  const jobs: SearchJob[] = queries.map((query) => ({ slotIndex, what: JSON.stringify(query), run: () => splice.searchSounds(query, range) }));
+  const jobs: SearchJob[] = queries.map((query) => ({
+    slotIndex,
+    what: JSON.stringify(query),
+    run: () => ask(`search|${query.toLowerCase()}|${at}`, () => splice.searchSounds(query, opts)),
+  }));
   if (anchor && compatible) {
     const query = instrumentPhrase(ctx.role);
     jobs.push({
       slotIndex,
       what: `${query} that fits ${anchor.fileName}`,
-      run: async () => (await compatible([anchor.uuid], { ...range, query })).filter((s) => s.pitchShift === null || s.pitchShift === 0),
+      run: async () =>
+        (await ask(`compatible|${anchor.uuid}|${query}|${at}`, () => compatible([anchor.uuid], { ...opts, query })))
+          .filter((s) => ("pitchShift" in s ? s.pitchShift === null || s.pitchShift === 0 : true))
+          .filter((s) => fitsRole(ctx, s)),
     });
   }
   return jobs;
@@ -443,53 +504,63 @@ export async function resolveSong(song: Song, deps: ResolveDeps): Promise<Resolv
   const targets = slots.map((slot, at) => ({ slot, at })).filter(({ slot }) => deps.only === undefined || deps.only.includes(slot.id));
   const contexts = targets.map(({ slot }) => slotContext(song, slot));
   // Jobs are ordered slot by slot, so slots finish roughly in order and can be published as they do.
-  const perSlot = contexts.map((ctx, slotIndex) => slotSearches(ctx, slotIndex, deps.splice));
+  const ask = memo();
+  const perSlot = contexts.map((ctx, slotIndex) => slotSearches(ctx, slotIndex, deps.splice, ask, deps.signal));
   const jobs = perSlot.flat();
   const results: Sound[][][] = contexts.map(() => []);
+  const refused = contexts.map(() => false);
+  let rateLimited = false;
   const remaining = perSlot.map((list) => list.length);
   const failedSlotIds: string[] = [];
+  const refusedSlotIds: string[] = [];
   const withSlots = () => SongSchema.parse({ ...song, plan: { ...song.plan, slots } });
+  const write = async (slotIndex: number, slot: SampleSlot) => {
+    slots[targets[slotIndex]!.at] = slot;
+    if (deps.onSlot) await deps.onSlot(withSlots(), slot);
+  };
 
   const finishSlot = async (slotIndex: number) => {
     const ctx = contexts[slotIndex]!;
     const banned = deps.isBanned;
-    const raw = results[slotIndex]!;
-    const hits = banned ? raw.map((list) => list.filter((sound) => !banned(sound))) : raw;
+    const hits = banned ? results[slotIndex]!.map((list) => list.filter((sound) => !banned(sound))) : results[slotIndex]!;
     const pin = ctx.playsAnchor && ctx.anchor && !banned?.(ctx.anchor) ? ctx.anchor : undefined;
-    // Splice answered and the ban took all of it: that is "found nothing", not "found nothing usable".
-    const allBanned = banned !== undefined && raw.some((list) => list.length > 0) && hits.every((list) => list.length === 0);
-    if (!pin && (hits.length === 0 || allBanned)) {
-      failedSlotIds.push(ctx.slot.id);
+    const ranked = rankCandidates(ctx, hits);
+    if (pin || ranked.length > 0) {
+      const candidates = pin
+        ? [anchorCandidate(pin, ctx.timeSignature, scoreSound(ctx, anchorSound(pin))), ...ranked.filter((c) => c.uuid !== pin.uuid)].slice(0, MAX_CANDIDATES)
+        : ranked;
+      await write(slotIndex, { ...ctx.slot, candidates, pickedUuid: choosePick(ctx.slot, candidates) });
       return;
     }
-    const ranked = rankCandidates(ctx, hits);
-    const candidates = pin
-      ? [anchorCandidate(pin, ctx.timeSignature, scoreSound(ctx, anchorSound(pin))), ...ranked.filter((c) => c.uuid !== pin.uuid)].slice(0, MAX_CANDIDATES)
-      : ranked;
-    const found: SampleSlot = { ...ctx.slot, candidates, pickedUuid: choosePick(ctx.slot, candidates) };
-    slots[targets[slotIndex]!.at] = found;
-    if (deps.onSlot) await deps.onSlot(withSlots(), found);
+    // Nothing usable: every query failed, answered nothing, or the ban took all of it. The old
+    // candidates stay — but never a banned one, so a ban always takes its pack's pick away (the
+    // anchor's included) even when nothing new turned up to replace it.
+    failedSlotIds.push(ctx.slot.id);
+    if (refused[slotIndex]) refusedSlotIds.push(ctx.slot.id);
+    const kept = banned ? ctx.slot.candidates.filter((c) => !banned(c)) : ctx.slot.candidates;
+    if (kept.length !== ctx.slot.candidates.length) await write(slotIndex, { ...ctx.slot, candidates: kept, pickedUuid: choosePick(ctx.slot, kept) });
   };
 
-  // A slot with nothing to search is failed up front — unless it plays the anchor, which needs no search to be found.
-  for (let i = 0; i < contexts.length; i++) {
-    if (remaining[i] !== 0) continue;
-    if (contexts[i]!.playsAnchor) await finishSlot(i);
-    else failedSlotIds.push(contexts[i]!.slot.id);
-  }
+  // A slot with nothing to search finishes up front: the anchor's needs no search to be found, and any other found nothing.
+  for (let i = 0; i < contexts.length; i++) if (remaining[i] === 0) await finishSlot(i);
 
   await mapLimit(jobs, deps.concurrency ?? SEARCH_CONCURRENCY, async ({ slotIndex, what, run }) => {
     if (deps.signal.aborted) throw new Error("aborted");
     try {
       results[slotIndex]!.push(await run());
     } catch (err) {
+      if (deps.signal.aborted) throw err;
+      refused[slotIndex] = true;
+      if (isRateLimited(err) || (err as { rateLimited?: unknown } | null)?.rateLimited === true) rateLimited = true;
       deps.log.warn(`splice search failed for ${what}: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (--remaining[slotIndex]! === 0) await finishSlot(slotIndex);
   });
 
-  failedSlotIds.sort((a, b) => song.plan.slots.findIndex((s) => s.id === a) - song.plan.slots.findIndex((s) => s.id === b));
-  return { song: withSlots(), failedSlotIds };
+  const order = (a: string, b: string) => song.plan.slots.findIndex((s) => s.id === a) - song.plan.slots.findIndex((s) => s.id === b);
+  failedSlotIds.sort(order);
+  refusedSlotIds.sort(order);
+  return { song: withSlots(), failedSlotIds, refusedSlotIds, rateLimited };
 }
 
 /**
