@@ -8,7 +8,9 @@ import type { StateStore } from "../core/state.ts";
 import type { Logger } from "../log.ts";
 import type { AbletonPort } from "../ports/ableton/types.ts";
 import type { SplicePort } from "../ports/splice/types.ts";
-import { layTemplate, staffBand } from "../songwriting/library.ts";
+import { generateTemplate, staffBand } from "../songwriting/library.ts";
+import { ScriptedTemplateWriter } from "../songwriting/template-writer/scripted.ts";
+import type { TemplateWriter } from "../songwriting/template-writer/types.ts";
 import { LinkedSoundError, NothingToRedoError, NothingToUndoError, type SongService } from "../songwriting/service.ts";
 import type { Action, ActionResult, Brain } from "./brain/types.ts";
 import type { Effect } from "./machine.ts";
@@ -23,6 +25,8 @@ export interface LibraryWriterDeps {
   templates: { save(template: Template): Promise<Template> };
   /** Consulted for a genre's recipe, and asked to write one when it has none — the slow half. */
   recipes: RecipeBook;
+  /** Writes a form for a genre (`generate_template` with one): the writer compose uses. The scripted one when absent. */
+  templateWriter?: TemplateWriter;
 }
 
 export interface EffectRunnerDeps {
@@ -334,7 +338,7 @@ export class EffectRunner {
           throw err;
         }
       }
-      // The libraries. These go through the same `staffBand`/`layTemplate` the app's generate
+      // The libraries. These go through the same `staffBand`/`generateTemplate` the app's generate
       // buttons call, and then save — the routes hand back a draft for the drummer to confirm,
       // and the brain has no draft UI to confirm from.
       case "generateBand": {
@@ -355,8 +359,10 @@ export class EffectRunner {
       case "generateTemplate": {
         const library = this.libraries();
         const template = await library.templates.save(
-          layTemplate(
+          // With a genre the model writes the form (the set's signal can abandon it); without, it is laid out.
+          await generateTemplate(
             {
+              ...(action.genre !== undefined ? { genre: action.genre } : {}),
               ...(action.name !== undefined ? { name: action.name } : {}),
               ...(action.alphabet !== undefined ? { alphabet: action.alphabet } : {}),
               ...(action.count !== undefined ? { count: action.count } : {}),
@@ -365,7 +371,7 @@ export class EffectRunner {
               ...(action.bars !== undefined ? { bars: action.bars } : {}),
               ...(action.bpm !== undefined ? { bpm: action.bpm } : {}),
             },
-            { now: () => this.deps.clock.now() },
+            { writer: library.templateWriter ?? new ScriptedTemplateWriter(), now: () => this.deps.clock.now(), signal },
           ),
         );
         // Sections counted along the form, not distinct letters: "a8 b8 a8" is three to play.

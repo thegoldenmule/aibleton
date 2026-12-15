@@ -21,6 +21,7 @@ import { recipeRoutes } from "./routes/recipes.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
 import { songRoutes } from "./routes/songs.ts";
 import { templateRoutes } from "./routes/templates.ts";
+import type { TemplateWriter } from "../songwriting/template-writer/types.ts";
 
 export interface AppDeps {
   store: StateStore;
@@ -32,6 +33,8 @@ export interface AppDeps {
   recipes: RecipeBook;
   /** The Splice packs the drummer has banned. Read by the song service on every search and pick. */
   bans: BanLibrary;
+  /** Writes a form for a genre: `POST /templates/generate` with one. The scripted writer when absent. */
+  templateWriter?: TemplateWriter;
   /**
    * The session library. Optional: without it mate runs exactly as before,
    * minus `/sessions` — which is what the tests that build an app without a
@@ -80,7 +83,7 @@ export function createApp(deps: AppDeps): Hono {
     }),
   );
   const now = deps.now ?? (() => Date.now());
-  app.route("/", templateRoutes({ templates: deps.templates, now }));
+  app.route("/", templateRoutes({ templates: deps.templates, now, ...(deps.templateWriter ? { writer: deps.templateWriter } : {}), log: deps.log }));
   app.route("/", bandRoutes({ bands: deps.bands, recipes: deps.recipes, log: deps.log, now }));
   app.route("/", recipeRoutes({ recipes: deps.recipes }));
   app.route("/", banRoutes({ bans: deps.bans }));

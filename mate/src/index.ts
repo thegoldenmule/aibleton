@@ -213,7 +213,7 @@ async function main(): Promise<void> {
     songs: songService,
     // The same three the brain reads, on the writing side: a generate action staffs the band and
     // saves it here, so it lands in an open /bands tab off the SSE stream with no refresh.
-    library: { bands, templates, recipes },
+    library: { bands, templates, recipes, templateWriter: formWriterResult.writer },
     log: createLogger("loop"),
     options: { tickMs: config.tickMs, maxBrainRetries: config.maxBrainRetries },
   });
@@ -246,6 +246,7 @@ async function main(): Promise<void> {
     songs: songService,
     recipes,
     bans,
+    templateWriter: formWriterResult.writer,
     sessions: sessionManager,
     intelligence,
     config,

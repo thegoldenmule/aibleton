@@ -77,9 +77,14 @@ export type PutTemplateRequest = z.infer<typeof PutTemplateRequestSchema>;
 
 /**
  * Body of `POST /templates/generate`. Every field is optional; `seed` is chosen
- * from the clock when omitted and surfaces in the default template name.
+ * from the clock when omitted and surfaces in the default template name. With a
+ * `genre` the form is **written** for it by the model (slow), the way compose
+ * writes one for a genre no saved form fits, and filed under it: `bpm` and `name`
+ * still apply, `bars` becomes the loop every section must hold whole, and the
+ * layout knobs (`seed`, `alphabet`, `count`, `home`, `maxRun`) are the model's to choose.
  */
 export const GenerateTemplateRequestSchema = z.object({
+  genre: z.string().trim().min(1).optional(),
   seed: z.number().int().optional(),
   alphabet: z.number().int().min(2).max(6).optional(),
   count: z.number().int().min(1).max(64).optional(),

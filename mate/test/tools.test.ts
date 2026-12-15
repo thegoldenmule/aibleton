@@ -257,6 +257,9 @@ describe("library tools", () => {
     });
     // null is how a model spells "no opinion"; it must not arrive as bars: 0.
     expect(toolToAction("generate_template", { bars: null, count: "4" })).toEqual({ type: "generateTemplate", count: 4 });
+    // A genre has the form written for it; a blank one lays one out like no genre at all.
+    expect(toolToAction("generate_template", { genre: "bossa nova", bars: 8 })).toEqual({ type: "generateTemplate", genre: "bossa nova", bars: 8 });
+    expect(toolToAction("generate_template", { genre: " " })).toEqual({ type: "generateTemplate" });
   });
 
   test("deleting from a library is in no list at all: mate adds, the drummer removes", () => {

@@ -168,6 +168,20 @@ describe("templates api", () => {
     expect(list.templates).toEqual([]);
   });
 
+  test("POST /templates/generate with a genre writes the form for it, filed under it, holding the loop it is given", async () => {
+    const { app } = build();
+    const res = await post(app, "/templates/generate", { genre: "bossa nova", bars: 8, bpm: 130, name: "Brushes" });
+    expect(res.status).toBe(200);
+    const { template: made } = TemplateResponseSchema.parse(await res.json());
+    expect(made.metadata?.genre).toBe("bossa nova");
+    expect(made.name).toBe("Brushes");
+    expect(made.bpm).toBe(130);
+    expect(made.form.split(" ").every((entry) => Number(entry.slice(1)) % 8 === 0)).toBe(true);
+    // Unsaved, like a laid one: the drummer confirms the draft.
+    const list = TemplateListResponseSchema.parse(await (await app.request("/templates")).json());
+    expect(list.templates).toEqual([]);
+  });
+
   test("POST /templates/generate is deterministic for a seed", async () => {
     const { app } = build();
     const one = TemplateResponseSchema.parse(await (await post(app, "/templates/generate", { seed: 42 })).json());

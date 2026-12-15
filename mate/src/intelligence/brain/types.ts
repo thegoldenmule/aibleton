@@ -64,6 +64,8 @@ export type Action =
   | { type: "generateBand"; genre?: string; size?: number; name?: string }
   | {
       type: "generateTemplate";
+      /** With a genre the form is written for it by the model; without one it is laid out. */
+      genre?: string;
       name?: string;
       alphabet?: number;
       count?: number;

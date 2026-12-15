@@ -215,6 +215,25 @@ export async function writeTemplate(request: TemplateRequest, deps: WriteTemplat
   return checked.data;
 }
 
+export interface GenerateTemplateDeps extends WriteTemplateDeps {}
+
+/**
+ * The one implementation of "generate a template", for the generate route and the brain's
+ * `generate_template` alike: with a genre the form is written for it (`writeTemplate`, the
+ * writer compose uses — `bars` becomes the loop every section holds, `bpm` and `name` apply),
+ * without one it is laid out (`layTemplate`, free and instant). Unsaved either way: the route
+ * hands it back as a draft, the brain's action saves it.
+ * @throws ModelRefusedError and whatever the writer throws (with a genre); GenerateOptionsError, GeneratedInvalidError
+ */
+export async function generateTemplate(opts: GenerateTemplateRequest, deps: GenerateTemplateDeps): Promise<Template> {
+  if (opts.genre === undefined) return layTemplate(opts, deps);
+  return writeTemplate(
+    { genre: opts.genre, bpm: opts.bpm !== undefined ? Math.round(opts.bpm) : null, loopBars: opts.bars ?? null, text: "" },
+    deps,
+    opts.name,
+  );
+}
+
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

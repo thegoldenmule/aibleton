@@ -107,10 +107,11 @@ export const LIBRARY_ACTION_TOOLS: Tool[] = [
   {
     name: "generate_template",
     description:
-      "Lay out a new song form and save it to the library: a form string like \"a8 b8 a8 c8\" plus a starting brief for every letter in it. Everything is optional and it is immediate — no model is in the loop. Adds to the library for a future song; it does not change the song on the go.",
+      "Make a new song form and save it to the library: a form string like \"a8 b8 a8 c8\" plus a brief for every letter in it. With a genre, a model writes the shape that genre's songs have, filed under it — compose finds it for the next song in that genre — and that takes a while; the layout options are then the model's to choose, except bars (the loop every section holds) and bpm. Without a genre it is laid out from the options, immediately. Everything is optional. Adds to the library for a future song; it does not change the song on the go.",
     input_schema: {
       type: "object",
       properties: {
+        genre: { ...str, description: "The genre to write the form for, e.g. \"bossa nova\". Omit to lay one out instead." },
         name: { ...str, description: "Optional name; one is made up otherwise." },
         alphabet: { ...int, description: "How many distinct sections the form may use, 2-6." },
         count: { ...int, description: "How many sections long the form runs, 1-64." },
@@ -147,6 +148,7 @@ export function libraryToolToAction(name: string, input: Record<string, unknown>
     case "generate_template":
       return {
         type: "generateTemplate",
+        ...opt("genre", optText(input.genre)),
         ...opt("name", optText(input.name)),
         ...opt("alphabet", optInt(input.alphabet)),
         ...opt("count", optInt(input.count)),
