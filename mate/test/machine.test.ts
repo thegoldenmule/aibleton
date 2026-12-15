@@ -540,6 +540,21 @@ describe("ownership guard", () => {
     expect(guarded.message).toContain("“Tuesday jam”");
   });
 
+  test("a tempo set alongside a compose that goes ahead is a guess, so it is dropped", () => {
+    // The turn that started this: set_tempo 90 then compose_song, for a sound at 133. The song sets
+    // the tempo on its first arrange, from its own brief; before or after the compose, it is a guess.
+    for (const actions of [
+      [{ type: "setTempo" as const, bpm: 90 }, { type: "composeSong" as const, text: "neo soul" }],
+      [{ type: "composeSong" as const, text: "neo soul" }, { type: "setTempo" as const, bpm: 90 }],
+    ]) {
+      const guarded = guardDecision({ message: "Set it to 90 and writing.", actions }, owned());
+      expect(guarded.actions).toEqual([{ type: "composeSong", text: "neo soul" }]);
+      expect(guarded.message).toContain("left the tempo alone");
+    }
+    // With no compose in the set, a tempo change is just a tempo change.
+    expect(guardDecision({ message: "Slower.", actions: [{ type: "setTempo", bpm: 80 }] }, owned())).toEqual({ message: "Slower.", actions: [{ type: "setTempo", bpm: 80 }] });
+  });
+
   test("editing tools with no song on the go are dropped and named", () => {
     const decision = {
       message: "On it.",

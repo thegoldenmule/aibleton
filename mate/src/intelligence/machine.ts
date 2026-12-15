@@ -435,7 +435,16 @@ export function guardDecision(decision: Decision, snapshot: DawState | undefined
     }
     return true;
   });
+  // A tempo set in the same turn as a compose is a guess made before the song exists — once it was
+  // 90 for a sound at 133. The song sets the set's tempo itself, on its first arrange, from the
+  // brief; so a compose that goes ahead takes any tempo change in its decision with it.
+  const composes = actions.some((a) => a.type === "composeSong");
+  const guessedTempo = composes ? actions.filter((a) => a.type === "setTempo") : [];
+  const kept = guessedTempo.length > 0 ? actions.filter((a) => a.type !== "setTempo") : actions;
   const notes: string[] = [];
+  if (guessedTempo.length > 0) {
+    notes.push("I left the tempo alone for now: the song sets it when it's first built in Live.");
+  }
   if (refused.length > 0) {
     const named = refused.map((a) => `${a.type} on track ${actionTrack(a)}`).join(", ");
     notes.push(`I left ${refused.length === 1 ? "one thing" : `${refused.length} things`} alone (${named}): I only change the tracks I made, the ones ending in "[mate]".`);
@@ -453,7 +462,7 @@ export function guardDecision(decision: Decision, snapshot: DawState | undefined
   }
   if (notes.length === 0) return decision;
   const note = notes.join(" ");
-  return { ...decision, actions, message: decision.message ? `${decision.message} ${note}` : note };
+  return { ...decision, actions: kept, message: decision.message ? `${decision.message} ${note}` : note };
 }
 
 function stepDeciding(state: Extract<MachineState, { kind: "deciding" }>, cmd: Command, opts: StepOptions): StepResult {
