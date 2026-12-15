@@ -5,11 +5,12 @@ import type { Template } from "./templates.ts";
 
 /**
  * Who plays in each occurrence of the form. The brief may say (its
- * `arrangement`); where it does not line up with the final form, or says
- * nothing about a part, a deterministic rule fills in: parts ranked by how
+ * `arrangement`, read by letter); where it says nothing about an occurrence
+ * or a part, a deterministic rule fills in: parts ranked by how
  * foundational their role is, each section's intensity deciding how many of
  * them play, and the first pass through a section thinner than later ones.
- * Pure; the same inputs always give the same lineup.
+ * No part of the band is left out of every occurrence. Pure; the same inputs
+ * always give the same lineup.
  */
 
 /** Lower plays first: rhythm section, then harmony, then colour. Unknown roles sit with harmony. */
@@ -67,25 +68,64 @@ export function fallbackLineup(template: Template, band: Band): Set<string>[] {
 }
 
 /**
- * The lineup the layout uses. The brief's `arrangement` is taken when it
- * has one entry per occurrence with matching letters; ids the band does
- * not have are ignored. A part the brief was never shown (one its
- * `bandFeedback` added, whose id it could not know) plays where the rule
- * would put it. An occurrence the brief leaves empty falls back to the
- * rule too.
+ * The section a part plays when nothing else put it anywhere: the form's most
+ * intense label (first in the form on a tie), every occurrence of it. One
+ * label, so one slot and one search.
+ */
+export function peakLabel(template: Template): string {
+  const labels = formLabels(parseForm(template.form));
+  let best = labels[0]!;
+  for (const label of labels) if (sectionIntensity(template, label) > sectionIntensity(template, best)) best = label;
+  return best;
+}
+
+/**
+ * Every part of the band plays somewhere: one the lineup leaves out of every
+ * occurrence comes in on each occurrence of the peak section. A part on the
+ * band is a track in the set, and a track with nothing on it is a bug, not a
+ * rest. Mutates and returns `lineup`.
+ */
+function everyPartPlays(template: Template, band: Band, lineup: Set<string>[]): Set<string>[] {
+  const peak = peakLabel(template);
+  const entries = parseForm(template.form);
+  for (const part of band.parts) {
+    if (lineup.some((plays) => plays.has(part.id))) continue;
+    entries.forEach((entry, i) => {
+      if (entry.label === peak) lineup[i]!.add(part.id);
+    });
+  }
+  return lineup;
+}
+
+/**
+ * The lineup the layout uses. The brief's `arrangement` is read by letter:
+ * the k-th occurrence of a letter in the form takes the k-th arrangement
+ * entry with that letter (the last one, when the arrangement has fewer). So
+ * an arrangement written for the template's form before the brief revised
+ * it still says who plays in each pass, instead of being thrown away. Ids
+ * the band does not have are ignored. A part the brief was never shown (one
+ * its `bandFeedback` added, whose id it could not know) plays where the
+ * rule would put it. An occurrence the arrangement has nothing for, or
+ * leaves empty, falls back to the rule. Every part plays at least once
+ * (`everyPartPlays`).
  */
 export function songLineup(template: Template, band: Band, brief: SongBrief): Set<string>[] {
   const fallback = fallbackLineup(template, band);
-  const entries = parseForm(template.form);
-  const given = brief.arrangement;
-  const aligned = given.length === entries.length && given.every((g, i) => g.label === entries[i]!.label);
-  if (!aligned) return fallback;
+  const byLabel = new Map<string, string[][]>();
+  for (const g of brief.arrangement) byLabel.set(g.label, [...(byLabel.get(g.label) ?? []), g.parts]);
 
   const known = new Set(band.parts.map((p) => p.id));
   const shown = new Set(brief.parts.map((p) => p.partId));
-  return given.map((g, i) => {
-    const plays = new Set(g.parts.filter((id) => known.has(id)));
+  const seen = new Map<string, number>();
+  const lineup = parseForm(template.form).map((entry, i) => {
+    const k = seen.get(entry.label) ?? 0;
+    seen.set(entry.label, k + 1);
+    const given = byLabel.get(entry.label);
+    if (!given) return new Set(fallback[i]!);
+    const plays = new Set(given[Math.min(k, given.length - 1)]!.filter((id) => known.has(id)));
+    if (plays.size === 0) return new Set(fallback[i]!);
     for (const id of fallback[i]!) if (!shown.has(id)) plays.add(id);
-    return plays.size > 0 ? plays : fallback[i]!;
+    return plays;
   });
+  return everyPartPlays(template, band, lineup);
 }

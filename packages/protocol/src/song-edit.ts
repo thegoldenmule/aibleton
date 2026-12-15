@@ -76,7 +76,7 @@ export interface AddPartInput {
   brief?: string;
   /**
    * Timeline indexes the part plays in. Omitted, the lineup rule decides (and
-   * a part the rule would leave out everywhere plays everywhere instead); an
+   * a part the rule would leave out everywhere plays the peak section); an
    * empty list is a part on the stage plot that plays nowhere yet.
    */
   occurrences?: readonly number[];
@@ -168,11 +168,10 @@ export function addPart(song: Song, input: AddPartInput): AddPartResult {
   return { song: next, part, slotIds: next.plan.slots.filter((s) => s.partId === part.id).map((s) => s.id) };
 }
 
-/** Where the lineup rule puts a part the brief never saw; everywhere, when the rule would leave it out entirely. */
+/** Where the lineup puts a part the brief never saw; never nowhere, since `songLineup` plays every part somewhere. */
 function ruleOccurrences(song: Song, band: Song["band"], partId: string): Song["plan"]["timeline"] {
   const lineup = songLineup(song.template, band, song.brief);
-  const played = song.plan.timeline.filter((occ) => lineup[occ.index]?.has(partId));
-  return played.length > 0 ? played : song.plan.timeline;
+  return song.plan.timeline.filter((occ) => lineup[occ.index]?.has(partId));
 }
 
 /** The occurrences asked for, in timeline order and once each. @throws OccurrenceNotFoundError */
