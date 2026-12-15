@@ -32,6 +32,13 @@ export interface SearchOptions {
   bpmMin?: number;
   bpmMax?: number;
   type?: "loop" | "oneshot";
+  /** Stops a call still waiting its turn under Splice's per-minute limit. */
+  signal?: AbortSignal;
+}
+
+export interface LookupOptions {
+  /** Abandons the page fetch and the search behind it (a cancelled turn). */
+  signal?: AbortSignal;
 }
 
 export interface SimilarOptions extends SearchOptions {
@@ -85,9 +92,10 @@ export interface SplicePort {
   searchSounds(query: string, opts?: SearchOptions): Promise<Sound[]>;
   /**
    * The one sound a Splice sample link (or its bare 64-hex hash) names, or null when the link
-   * names no sample. Free. Throws only when Splice could not be asked at all.
+   * names no sample. Free. Throws only when Splice could not be asked, or answered in a shape that
+   * could not be read (`SplicePageUnreadableError`) — never for a dead link.
    */
-  lookupSound(ref: string): Promise<Sound | null>;
+  lookupSound(ref: string, opts?: LookupOptions): Promise<Sound | null>;
   /** Sounds like this one (by MCP asset uuid). Free. */
   similarSounds(uuid: string, opts?: SimilarOptions): Promise<Sound[]>;
   /** Sounds that play well with these (1–16 asset uuids), best fit first. Free. */

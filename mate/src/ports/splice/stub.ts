@@ -4,7 +4,7 @@ import { localPathFor, placeholderWav } from "./files.ts";
 import linkedFixtures from "./fixtures/linked.json";
 import fixtures from "./fixtures/sounds.json";
 import { hashHex } from "./markdown.ts";
-import type { CompatibleOptions, CompatibleSound, DownloadResult, SearchOptions, SimilarOptions, Sound, SplicePort, Stack, StackLayer } from "./types.ts";
+import type { CompatibleOptions, CompatibleSound, DownloadResult, LookupOptions, SearchOptions, SimilarOptions, Sound, SplicePort, Stack, StackLayer } from "./types.ts";
 
 const LAYER_TYPES = ["drums", "percussion", "bass", "keys"] as const;
 const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -52,8 +52,9 @@ export class FixtureSpliceAdapter implements SplicePort {
   }
 
   /** A fixture whose link carries the hash, or whose uuid is the ref; null for anything else. */
-  async lookupSound(ref: string): Promise<Sound | null> {
+  async lookupSound(ref: string, opts: LookupOptions = {}): Promise<Sound | null> {
     this.calls.push({ method: "lookupSound", args: [ref] });
+    if (opts.signal?.aborted) throw new Error("aborted");
     const hash = spliceSampleHash(ref);
     const all = [...this.linked, ...this.sounds];
     const found = hash ? all.find((s) => s.url.toLowerCase().includes(hash)) : all.find((s) => s.uuid === ref.trim().toLowerCase());

@@ -62,6 +62,32 @@ function findAsset(html: string): PageAsset | null {
   return null;
 }
 
+/**
+ * True when the page says, in the shape this scrape knows, that there is no sample here: an inlined
+ * GraphQL answer whose `data.asset` is null. That is a dead link. A page with no such answer at all
+ * is not — it is a page this scrape can no longer read (`SplicePageUnreadableError`).
+ */
+export function pageNamesNoSample(html: string): boolean {
+  for (const m of html.matchAll(FETCHED_RE)) {
+    try {
+      const outer = JSON.parse(m[1]!) as { body?: unknown };
+      const body = (typeof outer.body === "string" ? JSON.parse(outer.body) : outer.body) as { data?: Record<string, unknown> } | undefined;
+      if (body?.data && "asset" in body.data && body.data.asset === null) return true;
+    } catch {
+      // As in findAsset: one unreadable block says nothing about the rest.
+    }
+  }
+  return false;
+}
+
+/** Splice's sample page answered, but carried nothing this scrape can read: its layout has likely changed. */
+export class SplicePageUnreadableError extends Error {
+  readonly unreadable = true;
+  constructor() {
+    super("Splice's sample page could not be read (its layout may have changed); the link itself may be fine");
+  }
+}
+
 /** Parse a sample page. Null when the page carries no sample (a 404 page, a pack, a layout change). */
 export function parseSamplePage(html: string): SamplePage | null {
   const asset = findAsset(html);

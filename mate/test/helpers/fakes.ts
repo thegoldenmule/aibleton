@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { ALL_CAPABILITIES } from "@aibleton/protocol";
 import type { AbletonCapabilities, DawState } from "@aibleton/protocol";
 import type { AbletonPort, CallContext } from "../../src/ports/ableton/types.ts";
-import type { CompatibleOptions, CompatibleSound, DownloadResult, SearchOptions, SimilarOptions, Sound, SplicePort, Stack } from "../../src/ports/splice/types.ts";
+import type { CompatibleOptions, CompatibleSound, DownloadResult, LookupOptions, SearchOptions, SimilarOptions, Sound, SplicePort, Stack } from "../../src/ports/splice/types.ts";
 
 export function makeSession(overrides: Partial<DawState["transport"]> = {}, capturedAt = 0): DawState {
   return {
@@ -119,7 +119,7 @@ export class FakeSplice implements SplicePort {
   /** Scripts `similarSounds` and `compatibleSounds`; both return nothing by default. */
   similar: ((uuid: string, opts?: SimilarOptions) => Sound[]) | null = null;
   compatible: ((seeds: string[], opts?: CompatibleOptions) => CompatibleSound[]) | null = null;
-  async lookupSound(ref: string): Promise<Sound | null> {
+  async lookupSound(ref: string, _opts?: LookupOptions): Promise<Sound | null> {
     this.calls.push({ method: "lookupSound", args: [ref] });
     return this.linked.get(ref) ?? null;
   }

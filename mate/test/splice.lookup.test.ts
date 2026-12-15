@@ -128,7 +128,8 @@ describe("McpSpliceAdapter.lookupSound", () => {
 
   test("a link to no sample is null; anything that is not a link is never fetched", async () => {
     expect(await adapter({ page: () => new Response("gone", { status: 404 }) }).a.lookupSound(LINK)).toBeNull();
-    expect(await adapter({ page: () => new Response("<html></html>", { status: 200 }) }).a.lookupSound(LINK)).toBeNull();
+    const noAsset = `<script type="application/json" data-sveltekit-fetched data-url="x">${JSON.stringify({ status: 200, body: JSON.stringify({ data: { asset: null } }) })}</script>`;
+    expect(await adapter({ page: () => new Response(noAsset, { status: 200 }) }).a.lookupSound(LINK)).toBeNull();
     const { a, fetched } = adapter({});
     expect(await a.lookupSound("https://splice.com/sounds/packs/origin-sound/under-my-skin-soulful-rnb")).toBeNull();
     expect(fetched).toEqual([]);
