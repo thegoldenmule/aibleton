@@ -24,7 +24,7 @@ export type DownloadProgress = z.infer<typeof DownloadProgressSchema>;
  * Where a compose has got to. Not an event of its own: the trail lands in the
  * transcript as `step` entries and the stage drives the `Activity` bar.
  */
-export const COMPOSE_STAGES = ["picking", "briefing", "recipe", "bands", "rebriefing", "feedback", "layout", "done", "failed"] as const;
+export const COMPOSE_STAGES = ["picking", "form", "briefing", "recipe", "bands", "rebriefing", "feedback", "layout", "done", "failed"] as const;
 export const ComposeStageSchema = z.enum(COMPOSE_STAGES);
 export type ComposeStage = z.infer<typeof ComposeStageSchema>;
 

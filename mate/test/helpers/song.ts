@@ -22,6 +22,7 @@ export function fixtureTemplate(over: Partial<Template> = {}): Template {
       b: { label: "b", brief: "lift" },
     },
     bpm: 108,
+    metadata: { genre: "funk" },
     createdAt: 1,
     ...over,
   };
@@ -84,6 +85,10 @@ export async function fixtureSong(over: Partial<Song> = {}, briefer: ScriptedBri
     briefer,
     recipes: recipeBook(mkdtempSync(join(tmpdir(), "mate-fixture-recipes-"))),
     saveBands: async (bands) => bands,
+    writeForm: async () => {
+      throw new Error("fixtureSong's library has a funk form; no form should be written");
+    },
+    layForm: async () => fixtureTemplate(),
     now: () => 1_000,
     signal: new AbortController().signal,
   });

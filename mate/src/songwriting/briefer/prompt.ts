@@ -1,4 +1,5 @@
 import { KEY_MODES, KEY_ROOTS, LOOP_BARS, MAX_ADDED_PARTS, MAX_BRIEF_GENRES, MAX_BRIEF_HINTS, MAX_BPM, MIN_BPM, parseForm } from "@aibleton/protocol";
+import { FULL_MIX_COMPANIONS } from "../anchor.ts";
 import type { BriefInput } from "./types.ts";
 
 /**
@@ -29,7 +30,7 @@ What you return, as JSON matching the schema you were given:
 
 When the song is built on a linked sound:
 - You are told which part plays it. That sound is the centre of the song: build everything around it. Its tempo and key are the song's (they are fixed after you answer, so match them), keep its part, give that part the sound's own loop length, and have it play in most occurrences — rest it only where a section clearly needs the space.
-- Choose genres, descriptors and the other parts' sounds so they sit with it. A full-mix loop (a songstarter) already carries groove and harmony: keep only the parts that add something it lacks, set keep=false on any that would double it, and keep the rest sparse.
+- Choose genres, descriptors and the other parts' sounds so they sit with it. A full-mix loop (a songstarter) already carries groove, bass and harmony: keep at most ${FULL_MIX_COMPANIONS} other parts, the ones that add something it lacks (hand percussion, a vocal or a top line), set keep=false on every other part, and add none beyond that. A program enforces the cap after you answer.
 
 Rules:
 - Reference only the part ids and section letters you were given; anything else is dropped.

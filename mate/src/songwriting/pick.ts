@@ -1,4 +1,4 @@
-import { ROLES, bandGenre, bandRoles, formTotalBars, genreKey, parseForm } from "@aibleton/protocol";
+import { ROLES, bandGenre, bandRoles, formTotalBars, genreKey, parseForm, templateGenre } from "@aibleton/protocol";
 import type { Band, SongAnchor, Template } from "@aibleton/protocol";
 import { mulberry32 } from "@aibleton/protocol";
 
@@ -222,29 +222,100 @@ export function anchorGenreKeys(anchor: Pick<SongAnchor, "genres">): Set<string>
   return keys;
 }
 
+/** The keys a genre name answers to: the whole name and each of its words. */
+export function genreNameKeys(genre: string | null): Set<string> {
+  if (!genre) return new Set();
+  const keys = new Set([genreKey(genre)]);
+  for (const word of tokenize(genre)) keys.add(genreKey(word));
+  keys.delete("");
+  return keys;
+}
+
+/** The keys a template's genre answers to; empty for a form saved without one. */
+export function templateGenreKeys(template: Pick<Template, "metadata">): Set<string> {
+  return genreNameKeys(templateGenre(template));
+}
+
 /**
- * How well a template fits a request: proximity to the tempo the words imply,
- * then to the length they imply. A template with no bpm scores nothing on
- * tempo rather than being pushed below one that is merely far off.
+ * What a song needs of its form, decided before anything is picked. `genres` empty means the
+ * request gave no genre to go on, and any form will do on that count.
  */
-export function scoreTemplate(template: Template, tokens: readonly string[], anchor?: Pick<SongAnchor, "bpm">): number {
+export interface FormNeed {
+  /** Genre keys the form should be filed under: a linked sound's genre tags, else a known genre the words name. */
+  genres: ReadonlySet<string>;
+  /** The genre to write a form for when none fits, as it will be filed. Null when `genres` is empty. */
+  genre: string | null;
+  /** The tempo the song is pinned to (a linked sound's), which outranks anything the words imply. */
+  bpm: number | null;
+  /** The loop every occurrence has to hold whole (a linked sound's bars), or null. */
+  loopBars: number | null;
+}
+
+/** A need with nothing in it: no genre, no pinned tempo, no loop. Every form fits it. */
+export const NO_FORM_NEED: FormNeed = { genres: new Set(), genre: null, bpm: null, loopBars: null };
+
+/**
+ * True when a form makes sense for the song. Two conditions, each only when the need says so:
+ * the form is filed under one of the need's genres (a form saved without a genre fits only a
+ * request that has none), and every occurrence holds the loop whole, so a linked sound is never
+ * cut off at a section boundary. Tempo is deliberately not one of them: a form's `bpm` is a hint
+ * the brief overrides and a linked sound pins, so it ranks forms (`scoreTemplate`) but never
+ * disqualifies one.
+ */
+export function templateFits(template: Template, need: FormNeed): boolean {
+  if (need.genres.size > 0 && ![...templateGenreKeys(template)].some((key) => need.genres.has(key))) return false;
+  if (need.loopBars !== null && !holdsLoop(template, need.loopBars)) return false;
+  return true;
+}
+
+/** True when every occurrence is a whole number of loops. */
+function holdsLoop(template: Template, loopBars: number): boolean {
+  return parseForm(template.form).every((entry) => entry.bars % loopBars === 0);
+}
+
+/**
+ * How well a template fits a request: its genre, then proximity to the tempo the words imply (or
+ * the song is pinned to), then whether it holds the song's loop, then proximity to the length the
+ * words imply. A template with no bpm scores nothing on tempo rather than being pushed below one
+ * that is merely far off. Shared with `find_templates`, so the search ranks as compose picks.
+ */
+export function scoreTemplate(template: Template, tokens: readonly string[], need: FormNeed = NO_FORM_NEED): number {
+  const own = templateGenreKeys(template);
+  const wanted = need.genres.size > 0 ? need.genres : genreKeysIn(tokens);
+  let score = [...own].some((key) => wanted.has(key)) ? GENRE_SCORE : 0;
   // A sound the song is built on sets the tempo; the words only guess at one.
-  const pinned = anchor?.bpm ?? null;
+  const pinned = need.bpm;
   const bpm = pinned ?? bpmHint(tokens);
   const bars = barsHint(tokens);
-  let score = 0;
   if (bpm !== null && template.bpm !== undefined) {
     // 10 points at an exact match, fading to 0 forty bpm away.
     const fit = (d: number) => Math.max(0, GENRE_SCORE - d / 4);
-    score += fit(Math.abs(template.bpm - bpm));
+    let tempo = fit(Math.abs(template.bpm - bpm));
     // A sound plays in half or double time too, but a form saved at its own tempo fits better.
-    if (pinned !== null) score = Math.max(score, 0.6 * fit(Math.min(Math.abs(template.bpm * 2 - bpm), Math.abs(template.bpm / 2 - bpm))));
+    if (pinned !== null) tempo = Math.max(tempo, 0.6 * fit(Math.min(Math.abs(template.bpm * 2 - bpm), Math.abs(template.bpm / 2 - bpm))));
+    score += tempo;
   }
+  if (need.loopBars !== null && holdsLoop(template, need.loopBars)) score += ROLE_SCORE;
   if (bars !== null) {
     const total = formTotalBars(parseForm(template.form));
     score += Math.max(0, ROLE_SCORE - Math.abs(total - bars) / 16);
   }
   return score;
+}
+
+/**
+ * The known genre a request names outright, as `[name, keys]`: an adjacent word pair before a
+ * single word ("neo soul" before "soul"), and only words that are a genre's own key — no
+ * synonyms, because writing a form is a model call and "mellow" is not a reason to write an
+ * ambient one. `known` maps a genre key to its name (recipes, bands, forms). Null when none.
+ */
+export function namedGenre(tokens: readonly string[], known: ReadonlyMap<string, string>): { genre: string; keys: Set<string> } | null {
+  const pairs = tokens.slice(0, -1).map((t, i) => genreKey(t + tokens[i + 1]!));
+  for (const key of [...pairs, ...tokens.map(genreKey)]) {
+    const genre = known.get(key);
+    if (genre) return { genre, keys: genreNameKeys(genre) };
+  }
+  return null;
 }
 
 /**
@@ -259,13 +330,12 @@ export function pickBand(bands: readonly Band[], text: string, seed: number, anc
 }
 
 /**
- * Pick the template that best fits the request: tempo words and numbers score
- * proximity to `template.bpm`, length words score proximity to the total bars.
- * Templates without a bpm are neutral on tempo rather than penalised.
+ * Pick the template that best fits the request (`scoreTemplate`). Which templates are eligible at
+ * all is the caller's call — compose hands it the ones that fit the song (`templateFits`).
  * @throws EmptyLibraryError when `templates` is empty.
  */
-export function pickTemplate(templates: readonly Template[], text: string, seed: number, anchor?: Pick<SongAnchor, "bpm">): Template {
+export function pickTemplate(templates: readonly Template[], text: string, seed: number, need: FormNeed = NO_FORM_NEED): Template {
   if (templates.length === 0) throw new EmptyLibraryError("templates");
   const tokens = tokenize(text);
-  return best(templates, (template) => scoreTemplate(template, tokens, anchor), seed);
+  return best(templates, (template) => scoreTemplate(template, tokens, need), seed);
 }

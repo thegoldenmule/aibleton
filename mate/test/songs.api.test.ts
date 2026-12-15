@@ -33,6 +33,7 @@ import { SongService } from "../src/songwriting/service.ts";
 import { ModelRefusedError } from "../src/core/anthropic.ts";
 import { ScriptedBriefer } from "../src/songwriting/briefer/index.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
+import { ScriptedTemplateWriter } from "../src/songwriting/template-writer/index.ts";
 import { ScriptedRecipeWriter } from "../src/songwriting/recipe-writer/index.ts";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { banLibrary, bandLibrary, recipeBook, templateLibrary } from "./helpers/library.ts";
@@ -58,7 +59,7 @@ afterEach(async () => {
 });
 
 async function build(
-  opts: { seedLibrary?: boolean; briefer?: ScriptedBriefer; writer?: ScriptedRecipeWriter; now?: number; splice?: FixtureSpliceAdapter | FakeSplice; ableton?: InMemoryAbletonAdapter } = {},
+  opts: { seedLibrary?: boolean; briefer?: ScriptedBriefer; writer?: ScriptedRecipeWriter; formWriter?: ScriptedTemplateWriter; now?: number; splice?: FixtureSpliceAdapter | FakeSplice; ableton?: InMemoryAbletonAdapter } = {},
 ) {
   const clock = new ManualClock(opts.now ?? 1_000);
   const events = new EventBus<MateEvent>();
@@ -68,6 +69,7 @@ async function build(
   const songs = new SongStore({ dir: join(dir, "songs"), now: () => clock.now() });
   const briefer = opts.briefer ?? new ScriptedBriefer();
   const writer = opts.writer ?? new ScriptedRecipeWriter();
+  const formWriter = opts.formWriter ?? new ScriptedTemplateWriter();
   const recipes = recipeBook(dir, { writer, now: () => clock.now() });
   const bans = banLibrary(join(dir, "bans"), { now: () => clock.now(), log: silentLogger });
   const splice = opts.splice ?? new FixtureSpliceAdapter();
@@ -83,6 +85,7 @@ async function build(
     bands,
     briefer,
     recipes,
+    templateWriter: formWriter,
     bans,
     store,
     splice,
@@ -104,7 +107,7 @@ async function build(
     startedAt: 0,
     now: () => clock.now(),
   });
-  return { app, service, store, events, songs, templates, bands, briefer, writer, recipes, clock, splice, ableton, downloadsDir: config.downloadsDir };
+  return { app, service, store, events, songs, templates, bands, briefer, writer, formWriter, recipes, clock, splice, ableton, downloadsDir: config.downloadsDir };
 }
 
 type App = Awaited<ReturnType<typeof build>>["app"];
@@ -174,30 +177,39 @@ describe("POST /songs/compose", () => {
     expect(res.status).toBe(200);
     const { song } = SongResponseSchema.parse(await res.json());
 
-    // Seeded through the libraries, so the next compose finds them saved.
+    // Seeded through the libraries, so the next compose finds them saved. The laid-out form is
+    // filed under no genre, so once the brief said funk a funk form was written as well, and the
+    // song is built on that one.
     const templates = await h.templates.list();
     const bands = await h.bands.list();
-    expect(templates.map((t) => t.id)).toEqual([song.templateId]);
+    expect(templates).toHaveLength(2);
+    const written = templates.find((t) => t.metadata?.genre === "funk")!;
+    expect(written.id).toBe(song.templateId);
     // Carries the compose's own seed, which tells it apart from any band the
     // new-genre detour rolled afterwards (those carry seed + 1, + 2, + 3).
     const seeded = bands.filter((b) => b.seed === 7);
     expect(seeded).toHaveLength(1);
     expect(seeded[0]!.parts.length).toBeGreaterThan(0);
-    // The song embeds what it used, so the seeded form is the one it was built on.
-    expect(song.template.form).toBe(templates[0]!.form);
+    // The song embeds what it used, so the written form is the one it was built on.
+    expect(song.template.form).toBe(written.form);
 
     // And the drummer is told why a form and a band turned up unasked.
     const trail = h.store.getTranscript().filter((t) => t.kind === "step").map((t) => t.text);
-    expect(trail[0]).toBe("no saved forms yet, so laid one out to start from");
-    expect(trail[1]).toBe("no saved bands yet, so staffed one to start from");
+    // The band is seeded by the service before the compose; the form inside it, once it is clear
+    // the request names no genre a form could be written for.
+    expect(trail[0]).toBe("no saved bands yet, so staffed one to start from");
+    expect(trail[1]).toBe("no saved forms yet, so laid one out to start from");
+    expect(trail).toContain("wrote a form for funk");
     expect(h.store.getSong()?.id).toBe(song.id);
   });
 
   test("a second compose reuses the seeded library rather than growing it", async () => {
     const h = await build({ seedLibrary: false });
     expect((await post(h.app, "/songs/compose", { text: "funky", seed: 7 })).status).toBe(200);
+    const after = (await h.templates.list()).length;
     expect((await post(h.app, "/songs/compose", { text: "funky again", seed: 7 })).status).toBe(200);
-    expect(await h.templates.list()).toHaveLength(1);
+    expect(await h.templates.list()).toHaveLength(after);
+    expect(h.formWriter.calls).toHaveLength(1);
     const second = h.store.getTranscript().filter((t) => t.kind === "step").map((t) => t.text);
     expect(second.filter((t) => t.startsWith("no saved forms yet"))).toHaveLength(1);
   });
@@ -235,6 +247,18 @@ describe("POST /songs/compose", () => {
     expect(dead.status).toBe(422);
     expect(((await dead.json()) as { error: string }).error).toContain("names no sample");
     expect(h.store.getSong()?.id).toBe(song.id);
+  });
+
+  test("a lookup Splice could not answer is a 502, not the drummer's mistake", async () => {
+    const down = new FixtureSpliceAdapter();
+    down.lookupSound = async () => {
+      throw new Error("HTTP 503 from splice.com");
+    };
+    const h = await build({ splice: down });
+    const res = await post(h.app, "/songs/compose", { text: "on this", basedOn: `https://splice.com/sounds/sample/${"1".repeat(64)}` });
+    expect(res.status).toBe(502);
+    expect((await res.json()) as { error: string; kind: string }).toMatchObject({ kind: "unavailable" });
+    expect(h.store.getSong()).toBeNull();
   });
 
   test("bad bodies are 400s", async () => {
@@ -582,9 +606,11 @@ describe("activity", () => {
     const h = await build({ briefer: new ScriptedBriefer((input) => ({ ...defaultBrief(input), genres: ["gospel", "soul"] })) });
     await post(h.app, "/songs/compose", { text: "gospel please" });
     const trail = h.store.getTranscript().filter((t) => t.kind === "step").map((t) => t.text);
-    // picking, briefing x2, recipe, bands x3, rebriefing x2, feedback, layout.
-    expect(trail).toHaveLength(11);
-    expect(trail[3]).toBe("no saved band plays gospel");
+    // picking, briefing x2, form x2, recipe, bands x3, rebriefing x2, feedback, layout.
+    expect(trail).toHaveLength(13);
+    expect(trail[3]).toBe("no saved form fits gospel at 106 bpm; writing one…");
+    expect(trail[4]).toBe("wrote a form for gospel");
+    expect(trail[5]).toBe("no saved band plays gospel");
     expect(trail.filter((t) => t.startsWith("rolled gospel band"))).toHaveLength(3);
     expect(trail.filter((t) => t.startsWith("briefing again"))).toHaveLength(1);
 

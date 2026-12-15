@@ -23,6 +23,7 @@ import { createIntelligence } from "./intelligence/index.ts";
 import { createBriefer } from "./songwriting/briefer/index.ts";
 import { SongService } from "./songwriting/service.ts";
 import { createRecipeWriter } from "./songwriting/recipe-writer/index.ts";
+import { createTemplateWriter } from "./songwriting/template-writer/index.ts";
 import { TickSource } from "./inputs/timer.ts";
 import { NoopMidiSource } from "./inputs/midi.ts";
 import { createApp, startServer } from "./api/server.ts";
@@ -150,6 +151,15 @@ async function main(): Promise<void> {
   // front of it, and it needs the writer, which needs the Anthropic client.
   const recipes = new RecipeBook({ library: recipeLibrary.store, writer: writerResult.writer, now: () => clock.now() });
 
+  // Writes a form for a genre no saved template fits; the song service saves what it writes.
+  const formWriterResult = createTemplateWriter(config.brain, {
+    client: anthropic,
+    ...(anthropicError !== undefined ? { clientError: anthropicError } : {}),
+    model: config.model,
+    log: createLogger("forms"),
+  });
+  if (formWriterResult.fallbackReason) log.warn(`template writer: using scripted (${formWriterResult.fallbackReason})`);
+
   const brainResult = await createBrain(config.brain, {
     client: anthropic,
     ...(anthropicError !== undefined ? { clientError: anthropicError } : {}),
@@ -178,6 +188,7 @@ async function main(): Promise<void> {
     bands,
     briefer: brieferResult.briefer,
     recipes,
+    templateWriter: formWriterResult.writer,
     // Read at every search and pick, so a ban made mid-session takes effect on the next search.
     bans,
     store,

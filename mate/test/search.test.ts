@@ -118,6 +118,13 @@ describe("searchTemplates", () => {
     expect(hits[0]!.why).toContain("name: tuesday");
   });
 
+  test("a genre word finds a form filed under it, and says so", () => {
+    const filed = { ...ballad, id: "soul", metadata: { genre: "neo soul" } };
+    const hits = searchTemplates([...roadmaps, filed], "neo soul");
+    expect(hits[0]!.document.id).toBe("soul");
+    expect(hits[0]!.why).toContain("genre neo soul");
+  });
+
   test("a section brief word hits", () => {
     const hits = searchTemplates(roadmaps, "with a breakdown");
     expect(hits[0]!.document.id).toBe("runner");

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   TemplateSchema,
+  templateGenre,
   formLabels,
   formTotalBars,
   parseForm,
@@ -461,6 +462,7 @@ function TemplateCard({ template, selected, onSelect, busy, confirming, onConfir
               {sections} section{sections === 1 ? "" : "s"}
             </span>
             {template.bpm ? <span>{template.bpm} bpm</span> : null}
+            {templateGenre(template) ? <span>{templateGenre(template)}</span> : null}
             <span title={new Date(template.createdAt).toLocaleString()}>
               {new Date(template.createdAt).toLocaleDateString()}
             </span>
@@ -552,6 +554,7 @@ function TemplateInspector({ template }: { template: Template }) {
               {stats.length} section{stats.length === 1 ? "" : "s"}
             </span>
             {template.bpm ? <span>{template.bpm} bpm</span> : null}
+            {templateGenre(template) ? <span>{templateGenre(template)}</span> : null}
             <span title={new Date(template.createdAt).toLocaleString()}>
               {new Date(template.createdAt).toLocaleDateString()}
             </span>

@@ -91,8 +91,9 @@ export function songRoutes(deps: SongRouteDeps): Hono {
       if (err instanceof ModelRefusedError) {
         return c.json({ error: err.message, category: err.category }, 422);
       }
-      // The link was read and names nothing a song can be built on: the drummer's input, not our failure.
-      if (err instanceof LinkedSoundError) return c.json({ error: err.message }, 422);
+      // A link that names nothing a song can be built on is the drummer's input (422); Splice not
+      // answering the lookup is an upstream failure like any other (502), and worth a retry.
+      if (err instanceof LinkedSoundError) return c.json({ error: err.message, kind: err.kind }, err.kind === "unavailable" ? 502 : 422);
       const message = err instanceof Error ? err.message : String(err);
       deps.log.warn(`compose failed: ${message}`);
       return c.json({ error: `could not compose a song: ${message}` }, 502);

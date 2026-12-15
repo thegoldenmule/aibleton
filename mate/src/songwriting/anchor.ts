@@ -1,5 +1,5 @@
 import { FULL_MIX_ROLE, LOOP_BARS, MAX_BPM, MIN_BPM, SongAnchorSchema, loopBarsAt, partId } from "@aibleton/protocol";
-import type { Band, BandPart, BpmRange, LoopBars, SongAnchor, SongBrief } from "@aibleton/protocol";
+import type { Band, BandPart, BpmRange, BriefPart, LoopBars, SongAnchor, SongBrief } from "@aibleton/protocol";
 import type { Sound } from "../ports/splice/types.ts";
 import { ROLE_WORDS } from "./resolve.ts";
 
@@ -125,7 +125,7 @@ function pinnedRange(range: BpmRange, target: number): BpmRange {
 }
 
 /** The loop length nearest the anchor's own bars, or null when they are unknown. */
-function anchorLoopBars(anchor: Pick<SongAnchor, "bars">): LoopBars | null {
+export function anchorLoopBars(anchor: Pick<SongAnchor, "bars">): LoopBars | null {
   if (anchor.bars === null) return null;
   let best: LoopBars = LOOP_BARS[0];
   for (const n of LOOP_BARS) if (Math.abs(n - anchor.bars) < Math.abs(best - anchor.bars)) best = n;
@@ -155,5 +155,62 @@ export function pinBriefToAnchor(brief: SongBrief, anchor: SongAnchor, partId: s
     key: anchor.key ? { root: anchor.key.root, mode: anchor.key.mode ?? brief.key.mode } : brief.key,
     parts: note ? brief.parts.map((p) => (p.partId === partId ? pinnedPart : p)) : [pinnedPart, ...brief.parts],
     anchor: { partId },
+  };
+}
+
+/**
+ * How many band parts may play beside a full-mix anchor. A songstarter already carries groove,
+ * bass and harmony; a whole band on top of it doubles everything, so the band is cut down to a
+ * couple of parts that add what such a loop usually lacks.
+ */
+export const FULL_MIX_COMPANIONS = 2;
+
+/**
+ * Roles in the order they add something to a songstarter, best first: hand percussion and a top
+ * line are what one usually lacks; bass and harmony are what it already has; drums come last
+ * because the drummer is playing them. A role not listed ranks with synth.
+ */
+const COMPANION_ORDER = ["percussion", "vocals", "horns", "strings", "fx", "synth", "guitar", "keys", "bass", "drums"] as const;
+
+function companionRank(role: string): number {
+  const i = (COMPANION_ORDER as readonly string[]).indexOf(role);
+  return i >= 0 ? i : COMPANION_ORDER.indexOf("synth");
+}
+
+export interface Thinned {
+  brief: SongBrief;
+  /** The band parts the cap took out (set `keep: false`), in band order. */
+  dropped: BandPart[];
+}
+
+/**
+ * Cut the band down around a full-mix anchor, deterministically, whatever the brief said: of the
+ * parts the brief kept, at most `FULL_MIX_COMPANIONS` stay — the ones it kept explicitly first,
+ * then by `COMPANION_ORDER`, then in band order — and the rest are set `keep: false`, so
+ * `applyFeedback` takes them off the song's band copy (no track, no slot, no empty row). Parts the
+ * brief adds count toward the same cap. A brief whose anchor is not a full mix comes back as it was.
+ */
+export function thinAroundFullMix(brief: SongBrief, band: Band, partId: string): Thinned {
+  const anchorPart = band.parts.find((p) => p.id === partId);
+  if (!anchorPart || anchorPart.role !== FULL_MIX_ROLE) return { brief, dropped: [] };
+  const notes = new Map(brief.parts.map((p) => [p.partId, p]));
+  const kept = band.parts
+    .map((part, index) => ({ part, index, note: notes.get(part.id) }))
+    .filter(({ part, note }) => part.id !== partId && note?.keep !== false)
+    .sort((x, y) => Number(x.note === undefined) - Number(y.note === undefined) || companionRank(x.part.role) - companionRank(y.part.role) || x.index - y.index);
+  const stay = new Set(kept.slice(0, FULL_MIX_COMPANIONS).map(({ part }) => part.id));
+  const dropped = kept.filter(({ part }) => !stay.has(part.id)).sort((x, y) => x.index - y.index).map(({ part }) => part);
+  if (dropped.length === 0 && brief.bandFeedback.addParts.length <= FULL_MIX_COMPANIONS - stay.size) return { brief, dropped };
+  const out = new Set(dropped.map((p) => p.id));
+  const off = (part: BandPart): BriefPart => ({ partId: part.id, keep: false, brief: null, soundHints: [], loopBars: 8 });
+  const parts = brief.parts.map((p) => (out.has(p.partId) ? { ...p, keep: false } : p));
+  for (const part of dropped) if (!notes.has(part.id)) parts.push(off(part));
+  return {
+    brief: {
+      ...brief,
+      parts,
+      bandFeedback: { ...brief.bandFeedback, addParts: brief.bandFeedback.addParts.slice(0, Math.max(0, FULL_MIX_COMPANIONS - stay.size)) },
+    },
+    dropped,
   };
 }

@@ -1,4 +1,5 @@
 import {
+  genreKey,
   isBannedPack,
   planAddPart,
   redoTarget,
@@ -30,9 +31,11 @@ import type { Sound, SplicePort } from "../ports/splice/types.ts";
 import type { Briefer } from "./briefer/index.ts";
 import { AnchorNotALoopError, toAnchor } from "./anchor.ts";
 import { arrangeSong, describeStep, underDir, type ArrangeOutcome } from "./arrange.ts";
-import { composeSong } from "./compose.ts";
+import { composeSong, type WrittenForm } from "./compose.ts";
 import { downloadPicks, type DownloadOutcome } from "./download.ts";
-import { layTemplate, staffBand } from "./library.ts";
+import { layTemplate, staffBand, writeTemplate } from "./library.ts";
+import { ScriptedTemplateWriter } from "./template-writer/scripted.ts";
+import type { TemplateRequest, TemplateWriter } from "./template-writer/types.ts";
 import { songFields } from "./narrate.ts";
 import { pickCandidate, resolveSong } from "./resolve.ts";
 
@@ -63,6 +66,12 @@ export class LinkedSoundError extends Error {
   constructor(
     readonly ref: string,
     reason: string,
+    /**
+     * `unavailable` when Splice could not be asked (the route's 502: try again later); `unknown`
+     * when the link names nothing and `not-a-loop` when it names a one-shot (both 422: a
+     * different link is the fix).
+     */
+    readonly kind: "unknown" | "unavailable" | "not-a-loop",
   ) {
     super(`couldn't read the Splice sound at ${ref}: ${reason}`);
   }
@@ -154,6 +163,8 @@ export interface SongServiceDeps {
   bands: { list(): Promise<Band[]>; saveAll(bands: Band[]): Promise<Band[]> };
   briefer: Briefer;
   recipes: RecipeBook;
+  /** Writes a form for a genre no saved template fits; compose saves it to `templates`. */
+  templateWriter: TemplateWriter;
   /**
    * The banned Splice packs, read **at call time** on every search and pick — never cached here —
    * so a ban made while a song is open shapes its next search. Structural: the library's
@@ -180,6 +191,7 @@ export interface SongServiceDeps {
  */
 const COMPOSE_FRACTION: Record<ComposeStage, number> = {
   picking: 0.1,
+  form: 0.15,
   briefing: 0.25,
   recipe: 0.4,
   bands: 0.55,
@@ -201,6 +213,8 @@ export class SongService {
    * then sees what the first one did.
    */
   private readonly inFlight = new Map<string, Promise<void>>();
+  /** Forms being written, by genre key and loop length: one model call per gap, however many composes hit it. */
+  private readonly formsInFlight = new Map<string, Promise<WrittenForm>>();
 
   constructor(private readonly deps: SongServiceDeps) {
     // The undo stack is per song id, and the fold clears it whenever the active id changes — a
@@ -290,7 +304,6 @@ export class SongService {
         // The sound the song is built on, looked up first so a dead link stops the compose before
         // a single model call. `composeSong` takes it as the song's anchor.
         const anchor = opts.basedOn === undefined ? undefined : await this.lookUpAnchor(opts.basedOn, narrate);
-        if (templates.length === 0) templates = [await this.seedTemplate(seed, narrate)];
         // A sound with genre tags staffs its own genre in `composeSong`; seeding another first would only cost a recipe.
         if (bands.length === 0 && !(anchor && anchor.genres.length > 0)) bands = [await this.seedBand(seed, opts.signal, narrate)];
 
@@ -305,6 +318,8 @@ export class SongService {
           briefer: this.deps.briefer,
           recipes: this.deps.recipes,
           saveBands: (bands) => this.deps.bands.saveAll(bands),
+          writeForm: (request) => this.writeForm(request, opts.signal),
+          layForm: () => this.seedTemplate(seed, narrate),
           now: this.deps.now,
           signal: opts.signal,
         });
@@ -345,9 +360,9 @@ export class SongService {
     try {
       sound = await this.deps.splice.lookupSound(ref);
     } catch (err) {
-      throw new LinkedSoundError(ref, err instanceof Error ? err.message : String(err));
+      throw new LinkedSoundError(ref, err instanceof Error ? err.message : String(err), "unavailable");
     }
-    if (!sound) throw new LinkedSoundError(ref, "that link names no sample Splice knows");
+    if (!sound) throw new LinkedSoundError(ref, "that link names no sample Splice knows", "unknown");
     const key = sound.key ? `${sound.key.root}${sound.key.mode ? ` ${sound.key.mode}` : ""}` : "no key";
     narrate("picking", `looked up the linked sound: ${sound.fileName}`, [
       { label: "sound", value: `${sound.type}, ${sound.bpm ?? "?"} bpm, ${key}${sound.durationSec !== null ? `, ${sound.durationSec}s` : ""}` },
@@ -357,9 +372,43 @@ export class SongService {
     try {
       return toAnchor(sound);
     } catch (err) {
-      if (err instanceof AnchorNotALoopError) throw new LinkedSoundError(ref, err.message);
+      if (err instanceof AnchorNotALoopError) throw new LinkedSoundError(ref, err.message, "not-a-loop");
       throw err;
     }
+  }
+
+  /**
+   * A form for a genre no saved template fits, written and saved once however many composes ask
+   * for the same genre and loop at the same moment (the later ones wait on the first, as
+   * `RecipeBook.ensure` does for recipes). When the model cannot write one — an error or a
+   * refusal, not an abort — a form is laid out to the same constraints instead and saved under
+   * no genre, so this song still gets a form that holds its loop and the next song in the genre
+   * asks the model again rather than settling for a laid one forever.
+   */
+  private writeForm(request: TemplateRequest, signal: AbortSignal): Promise<WrittenForm> {
+    const key = `${genreKey(request.genre)}:${request.loopBars ?? "-"}`;
+    let pending = this.formsInFlight.get(key);
+    if (!pending) {
+      pending = this.writeAndSaveForm(request, signal).finally(() => this.formsInFlight.delete(key));
+      this.formsInFlight.set(key, pending);
+    }
+    return pending;
+  }
+
+  private async writeAndSaveForm(request: TemplateRequest, signal: AbortSignal): Promise<WrittenForm> {
+    let template: Template;
+    let fallback: string | undefined;
+    try {
+      template = await writeTemplate(request, { writer: this.deps.templateWriter, now: this.deps.now, signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      fallback = err instanceof Error ? err.message : String(err);
+      this.deps.log.warn(`writing a ${request.genre} form failed, laying one out instead: ${fallback}`);
+      const { metadata: _filed, ...laid } = await writeTemplate(request, { writer: new ScriptedTemplateWriter(), now: this.deps.now, signal });
+      template = laid;
+    }
+    const saved = await this.deps.templates.save(template);
+    return fallback === undefined ? { template: saved } : { template: saved, fallback };
   }
 
   /**

@@ -158,8 +158,10 @@ describe("SongService.compose built on the linked songstarter (fixture Splice)",
       expect(slot.pickedUuid).toBe(UUID);
       expect(slot.candidates[0]!.uuid).toBe(UUID);
     }
-    // It plays the whole of a form with no breakdown.
-    expect(song.plan.placements.filter((p) => p.partId === anchorPart)).toHaveLength(song.plan.timeline.length);
+    // It plays everywhere but the one breakdown of the form written for its genre.
+    const quietest = song.plan.timeline.filter((s) => (song.template.sections[s.label]?.intensity ?? 1) < 0.5);
+    expect(song.plan.placements.filter((p) => p.partId === anchorPart)).toHaveLength(song.plan.timeline.length - quietest.length);
+    expect(quietest.length).toBeLessThanOrEqual(1);
 
     // The opening line carries the anchor: the log is the truth, and a replay rebuilds it.
     const log = await h.songs.log(song.id);

@@ -18,6 +18,7 @@ import type { SplicePort } from "../../src/ports/splice/types.ts";
 import { FixtureSpliceAdapter } from "../../src/ports/splice/stub.ts";
 import { ScriptedBriefer } from "../../src/songwriting/briefer/index.ts";
 import { ScriptedRecipeWriter } from "../../src/songwriting/recipe-writer/index.ts";
+import { ScriptedTemplateWriter } from "../../src/songwriting/template-writer/index.ts";
 import { SongService } from "../../src/songwriting/service.ts";
 import { fixtureBand, fixtureTemplate } from "./song.ts";
 
@@ -36,6 +37,8 @@ export interface SongServiceHarness {
   clock: ManualClock;
   briefer: ScriptedBriefer;
   writer: ScriptedRecipeWriter;
+  /** Writes the form compose asks for when no saved template fits. */
+  formWriter: ScriptedTemplateWriter;
   splice: SplicePort;
   ableton: AbletonPort;
   downloadsDir: string;
@@ -47,6 +50,7 @@ export interface SongServiceOptions {
   now?: number;
   briefer?: ScriptedBriefer;
   writer?: ScriptedRecipeWriter;
+  formWriter?: ScriptedTemplateWriter;
   splice?: SplicePort;
   ableton?: AbletonPort;
 }
@@ -66,11 +70,26 @@ export function songServiceHarness(opts: SongServiceOptions = {}): SongServiceHa
   const recipes = recipeBook(dir, { writer, now: () => clock.now() });
   const bans = banLibrary(join(dir, "bans"), { now: () => clock.now(), log: silentLogger });
   const briefer = opts.briefer ?? new ScriptedBriefer();
+  const formWriter = opts.formWriter ?? new ScriptedTemplateWriter();
   const splice = opts.splice ?? new FixtureSpliceAdapter();
   const ableton = opts.ableton ?? new InMemoryAbletonAdapter({ now: () => clock.now() });
   const downloadsDir = join(dir, "downloads");
-  const service = new SongService({ songs, templates, bands, briefer, recipes, bans, store, splice, ableton, downloadsDir, log: silentLogger, now: () => clock.now() });
-  return { service, songs, templates, bands, recipes, bans, store, events, clock, briefer, writer, splice, ableton, downloadsDir };
+  const service = new SongService({
+    songs,
+    templates,
+    bands,
+    briefer,
+    recipes,
+    templateWriter: formWriter,
+    bans,
+    store,
+    splice,
+    ableton,
+    downloadsDir,
+    log: silentLogger,
+    now: () => clock.now(),
+  });
+  return { service, songs, templates, bands, recipes, bans, store, events, clock, briefer, writer, formWriter, splice, ableton, downloadsDir };
 }
 
 /** The small funk library the pickers need, so `compose` has something to choose. */

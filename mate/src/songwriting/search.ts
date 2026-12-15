@@ -1,6 +1,6 @@
-import { bandGenre, bandRoles, formTotalBars, parseForm } from "@aibleton/protocol";
+import { bandGenre, bandRoles, formTotalBars, parseForm, templateGenre } from "@aibleton/protocol";
 import type { Band, Template } from "@aibleton/protocol";
-import { GENRE_SCORE, barsHint, bpmHint, genreKeysIn, matchesGenre, rolesIn, scoreBand, scoreTemplate, tokenize } from "./pick.ts";
+import { GENRE_SCORE, barsHint, bpmHint, genreKeysIn, matchesGenre, rolesIn, scoreBand, scoreTemplate, templateGenreKeys, tokenize } from "./pick.ts";
 
 /**
  * Ranked find over the saved libraries, for brain tools that must not hand the
@@ -145,6 +145,8 @@ function bandWhy(band: Band, tokens: readonly string[]): string[] {
 
 function templateWhy(template: Template, tokens: readonly string[]): string[] {
   const why: string[] = [];
+  const keys = genreKeysIn(tokens);
+  if ([...templateGenreKeys(template)].some((key) => keys.has(key))) why.push(`genre ${templateGenre(template) ?? ""}`.trim());
   const bpm = bpmHint(tokens);
   if (bpm !== null && template.bpm !== undefined) why.push(`${template.bpm} bpm, asked around ${bpm}`);
   const bars = barsHint(tokens);

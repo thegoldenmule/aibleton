@@ -8,7 +8,7 @@ import { AnchorNotALoopError, anchorBpm, anchorPart, anchorRole, pinBriefToAncho
 import { renderBriefPrompt } from "../src/songwriting/briefer/prompt.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
 import { songDigest } from "../src/songwriting/digest.ts";
-import { ANCHOR_GENRE_SCORE, pickBand, pickTemplate, scoreBand, scoreTemplate, tokenize } from "../src/songwriting/pick.ts";
+import { ANCHOR_GENRE_SCORE, NO_FORM_NEED, pickBand, pickTemplate, scoreBand, scoreTemplate, tokenize } from "../src/songwriting/pick.ts";
 import { SAME_PACK_SCORE, resolveSong, scoreSound, slotContext } from "../src/songwriting/resolve.ts";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { fixtureBand, fixtureTemplate } from "./helpers/song.ts";
@@ -147,9 +147,10 @@ describe("picks for a song built on a sound", () => {
   test("the form is picked on the sound's tempo, not the words; half time counts for less", () => {
     const at133 = fixtureTemplate({ id: "t133", bpm: 140 });
     const at74 = fixtureTemplate({ id: "t74", bpm: 74 });
-    expect(pickTemplate([at74, at133], "a slow 90 bpm jam", 1, anchor).id).toBe("t133");
-    expect(scoreTemplate(at74, tokenize(""), anchor)).toBeGreaterThan(0);
-    expect(scoreTemplate(at74, tokenize(""), anchor)).toBeLessThan(scoreTemplate(at133, tokenize(""), anchor));
+    const need = { ...NO_FORM_NEED, bpm: anchor.bpm };
+    expect(pickTemplate([at74, at133], "a slow 90 bpm jam", 1, need).id).toBe("t133");
+    expect(scoreTemplate(at74, tokenize(""), need)).toBeGreaterThan(0);
+    expect(scoreTemplate(at74, tokenize(""), need)).toBeLessThan(scoreTemplate(at133, tokenize(""), need));
   });
 });
 
