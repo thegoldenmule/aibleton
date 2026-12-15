@@ -100,6 +100,22 @@ describe("toolDefinitions", () => {
     }
   });
 
+  test("splice_lookup is a strict read on offer in every context, and nothing in any list downloads", () => {
+    // Reading a link is how the brain learns what a sound is instead of guessing; it spends nothing.
+    for (const ctx of [
+      { songTools: true, hasSong: true, libraryTools: true },
+      { songTools: true, hasSong: false, libraryTools: true },
+      { songTools: false, hasSong: true },
+      { songTools: false, hasSong: false },
+    ]) {
+      const list = toolDefinitions(ctx);
+      expect(list.find((t) => t.name === "splice_lookup")?.strict).toBe(true);
+      expect(list.map((t) => t.name).filter((n) => n.includes("download"))).toEqual([]);
+    }
+    expect(isReadOnlyTool("splice_lookup")).toBe(true);
+    expect(toolToAction("splice_lookup", { url: "x" })).toBeNull();
+  });
+
   test("get_slot_candidates runs inline; the mutating song tools queue as actions", () => {
     expect(isReadOnlyTool("get_slot_candidates")).toBe(true);
     for (const n of [...SONG_EDIT, "compose_song"]) expect(isReadOnlyTool(n)).toBe(false);
@@ -131,6 +147,13 @@ describe("song tool calls become actions", () => {
     expect(toolToAction("compose_song", { text: "dusty funk", name: " Tuesday " })).toEqual({ type: "composeSong", text: "dusty funk", name: "Tuesday" });
     // A blank name is not a name: the composer makes one up from the brief.
     expect(toolToAction("compose_song", { text: "x", name: "  " })).toEqual({ type: "composeSong", text: "x" });
+    // based_on is a sample link or its hash, verbatim; anything else (a paraphrase, a pack page) is dropped.
+    const link = `https://splice.com/sounds/sample/${"c2".repeat(32)}/origin-sound-rnb-soul-rnb-neo-soul-sample`;
+    expect(toolToAction("compose_song", { text: "on this", based_on: ` ${link} ` })).toEqual({ type: "composeSong", text: "on this", basedOn: link });
+    expect(toolToAction("compose_song", { text: "on this", based_on: "c2".repeat(32) })).toEqual({ type: "composeSong", text: "on this", basedOn: "c2".repeat(32) });
+    for (const based_on of ["the Origin Sound neo soul pack", "https://splice.com/sounds/packs/origin-sound/under-my-skin-soulful-rnb", "", 7]) {
+      expect(toolToAction("compose_song", { text: "x", based_on })).toEqual({ type: "composeSong", text: "x" });
+    }
     expect(toolToAction("clear_active_song", {})).toEqual({ type: "clearActiveSong" });
     expect(toolToAction("resolve_song", {})).toEqual({ type: "resolveSong" });
     expect(toolToAction("pick_slot", { slot_id: "bass-p:a", sound_uuid: "u1" })).toEqual({ type: "pickSlot", slotId: "bass-p:a", soundUuid: "u1" });

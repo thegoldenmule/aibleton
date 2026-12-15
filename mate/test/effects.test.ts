@@ -10,7 +10,7 @@ import { Mailbox } from "../src/core/mailbox.ts";
 import { StateStore } from "../src/core/state.ts";
 import { silentLogger } from "../src/log.ts";
 import { ScriptedBrain } from "../src/intelligence/brain/scripted.ts";
-import type { Action, BrainInput } from "../src/intelligence/brain/types.ts";
+import type { Action, BrainHooks, BrainInput } from "../src/intelligence/brain/types.ts";
 import { EffectRunner } from "../src/intelligence/effects.ts";
 import { ScriptedRecipeWriter } from "../src/songwriting/recipe-writer/index.ts";
 import type { CallContext } from "../src/ports/ableton/types.ts";
@@ -266,5 +266,27 @@ describe("EffectRunner: the library generates", () => {
 
     const failed = h.mailbox.peekAll()[0];
     expect(failed?.type === "actionFailed" ? failed.error : "").toContain("no band or template library is wired up");
+  });
+});
+
+describe("EffectRunner and the brain's reads", () => {
+  test("every read the brain reports reaches the bus as tool.read, trimmed and tagged with the request", async () => {
+    const h = harness();
+    const brain = {
+      kind: "scripted" as const,
+      async decide(_input: BrainInput, _signal: AbortSignal, hooks?: BrainHooks) {
+        hooks?.onRead?.({ tool: "splice_lookup", args: { url: "https://splice.com/sounds/sample/abc" }, ok: true, detail: "OS_UMS_133.wav" });
+        hooks?.onRead?.({ tool: "splice_search", args: { query: "x".repeat(2000) }, ok: false, detail: "y".repeat(2000) });
+        return { message: "ok", actions: [] };
+      },
+    };
+    const runner = new EffectRunner({ brain, ableton: h.ableton, splice: h.splice, mailbox: h.mailbox, store: h.store, clock: h.clock, log: silentLogger });
+    runner.run([{ type: "callBrain", requestId: "r9", input: input() }]);
+    await runner.settle();
+    const reads = h.events.ofType("tool.read");
+    expect(reads[0]).toEqual({ type: "tool.read", tool: "splice_lookup", args: '{"url":"https://splice.com/sounds/sample/abc"}', ok: true, detail: "OS_UMS_133.wav", requestId: "r9" });
+    expect(reads[1]!.args.length).toBe(500);
+    expect(reads[1]!.detail!.length).toBe(300);
+    expect(reads[1]!.ok).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import type { Logger } from "../log.ts";
 import type { AbletonPort } from "../ports/ableton/types.ts";
 import type { SplicePort } from "../ports/splice/types.ts";
 import { layTemplate, staffBand } from "../songwriting/library.ts";
-import { NothingToRedoError, NothingToUndoError, type SongService } from "../songwriting/service.ts";
+import { LinkedSoundError, NothingToRedoError, NothingToUndoError, type SongService } from "../songwriting/service.ts";
 import type { Action, ActionResult, Brain } from "./brain/types.ts";
 import type { Effect } from "./machine.ts";
 
@@ -102,7 +102,21 @@ export class EffectRunner {
         const thinking = this.startThinking(effect.requestId, effect.input.userText ?? effect.input.goal ?? "");
         this.track(
           deps.brain
-            .decide(effect.input, controller.signal)
+            .decide(effect.input, controller.signal, {
+              // What the brain read on the way to a decision, onto the bus (and so the journal) as it
+              // happens: a turn that went wrong is then legible from the file alone.
+              onRead: (read) => {
+                if (controller.signal.aborted) return;
+                deps.store.events.emit({
+                  type: "tool.read",
+                  tool: read.tool,
+                  args: trim(JSON.stringify(read.args), READ_ARGS_CHARS),
+                  ok: read.ok,
+                  ...(read.detail ? { detail: trim(read.detail, READ_DETAIL_CHARS) } : {}),
+                  requestId: effect.requestId,
+                });
+              },
+            })
             .then(
               (decision) => {
                 if (controller.signal.aborted) return;
@@ -238,7 +252,20 @@ export class EffectRunner {
       // The song plan. Each of these goes through the service the drummer's buttons call, and each
       // reads the active song when it runs, so a compose and an edit of it can queue in one turn.
       case "composeSong": {
-        const out = await this.songs().compose({ text: action.text, ...(action.name ? { name: action.name } : {}), signal, requestId });
+        let out;
+        try {
+          out = await this.songs().compose({
+            text: action.text,
+            ...(action.name ? { name: action.name } : {}),
+            ...(action.basedOn ? { basedOn: action.basedOn } : {}),
+            signal,
+            requestId,
+          });
+        } catch (err) {
+          // A link that names no sound is an answer to give the drummer, not a failed turn; nothing was composed.
+          if (err instanceof LinkedSoundError) return `${err.message}; nothing was composed — ask for the file name`;
+          throw err;
+        }
         const { plan } = out.song;
         const found = plan.slots.filter((s) => s.candidates.length > 0).length;
         return `“${out.song.name}”: ${plan.tracks.length} parts, ${found}/${plan.slots.length} slots with sounds${out.resolveError ? `; the Splice search failed (${out.resolveError})` : ""}`;
@@ -397,6 +424,14 @@ export class EffectRunner {
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** How much of a brain read reaches the journal: enough to see what was asked and what came back. */
+const READ_ARGS_CHARS = 500;
+const READ_DETAIL_CHARS = 300;
+
+function trim(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
 /** The detail for a Live removal the connected Remote Script cannot do: what, and what to install. */

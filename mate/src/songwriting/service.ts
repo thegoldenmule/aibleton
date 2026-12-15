@@ -25,7 +25,7 @@ import type { SongStore } from "../core/songs.ts";
 import type { StateStore } from "../core/state.ts";
 import type { Logger } from "../log.ts";
 import type { AbletonPort } from "../ports/ableton/types.ts";
-import type { SplicePort } from "../ports/splice/types.ts";
+import type { Sound, SplicePort } from "../ports/splice/types.ts";
 import type { Briefer } from "./briefer/index.ts";
 import { arrangeSong, describeStep, underDir, type ArrangeOutcome } from "./arrange.ts";
 import { composeSong } from "./compose.ts";
@@ -49,6 +49,20 @@ import { pickCandidate, resolveSong } from "./resolve.ts";
 export class SongAlreadyActiveError extends Error {
   constructor(readonly song: Song) {
     super(`“${song.name}” is already the active song; clear it before composing another`);
+  }
+}
+
+/**
+ * Compose was asked to build on a Splice sample link that names no sound (or Splice could not be
+ * asked). Thrown before anything is picked or briefed: a song that ignores the sound it was asked
+ * to be built on is the failure this exists to prevent, so there is no "compose anyway".
+ */
+export class LinkedSoundError extends Error {
+  constructor(
+    readonly ref: string,
+    reason: string,
+  ) {
+    super(`couldn't read the Splice sound at ${ref}: ${reason}`);
   }
 }
 
@@ -82,6 +96,11 @@ export interface ComposeOptions {
   text: string;
   seed?: number;
   name?: string;
+  /**
+   * A Splice sample link (or its hash) the song is built on. Looked up here, before anything is
+   * picked, so a dead link costs nothing; the sound it names is the song's anchor.
+   */
+  basedOn?: string;
   signal: AbortSignal;
   /** Replace whatever is active instead of throwing `SongAlreadyActiveError`. The route always does. */
   replaceActive?: boolean;
@@ -266,6 +285,9 @@ export class SongService {
         // answer. Both seeds run off the compose's own seed, so the same request
         // twice on two fresh installs lands in the same place, and both are
         // narrated: a form and a band appearing unasked needs explaining.
+        // The sound the song is built on, looked up first so a dead link stops the compose before
+        // a single model call. `composeSong` takes it as the song's anchor.
+        const anchor = opts.basedOn === undefined ? undefined : await this.lookUpAnchor(opts.basedOn, narrate);
         if (templates.length === 0) templates = [await this.seedTemplate(seed, narrate)];
         if (bands.length === 0) bands = [await this.seedBand(seed, opts.signal, narrate)];
 
@@ -308,6 +330,24 @@ export class SongService {
         }
       },
     );
+  }
+
+  /** The sound a compose is built on, narrated so the trail shows what the link turned out to be. */
+  private async lookUpAnchor(ref: string, narrate: (stage: ComposeStage, message: string, fields?: TranscriptField[]) => void): Promise<Sound> {
+    let sound: Sound | null;
+    try {
+      sound = await this.deps.splice.lookupSound(ref);
+    } catch (err) {
+      throw new LinkedSoundError(ref, err instanceof Error ? err.message : String(err));
+    }
+    if (!sound) throw new LinkedSoundError(ref, "that link names no sample Splice knows");
+    const key = sound.key ? `${sound.key.root}${sound.key.mode ? ` ${sound.key.mode}` : ""}` : "no key";
+    narrate("picking", `looked up the linked sound: ${sound.fileName}`, [
+      { label: "sound", value: `${sound.type}, ${sound.bpm ?? "?"} bpm, ${key}${sound.durationSec !== null ? `, ${sound.durationSec}s` : ""}` },
+      { label: "from", value: sound.packTitle ? `${sound.pack} — ${sound.packTitle}` : sound.pack || "unknown pack" },
+      ...(sound.tags.length ? [{ label: "tags", value: sound.tags.join(", ") }] : []),
+    ]);
+    return sound;
   }
 
   /**

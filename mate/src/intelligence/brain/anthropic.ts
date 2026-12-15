@@ -1,12 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { isMateTrack, isRestRef, parseForm, sampleSlotId } from "@aibleton/protocol";
+import { isMateTrack, isRestRef, parseForm, parseSpliceSampleUrls, sampleSlotId } from "@aibleton/protocol";
 import type { ClipRef, DawState, RequestContext, Song } from "@aibleton/protocol";
 import type { Logger } from "../../log.ts";
 import type { AbletonPort } from "../../ports/ableton/types.ts";
-import type { SplicePort } from "../../ports/splice/types.ts";
+import type { Sound, SplicePort } from "../../ports/splice/types.ts";
+import { soundBars } from "../../songwriting/resolve.ts";
 import { isReadOnlyTool, toolDefinitions, toolToAction } from "../tools/index.ts";
 import { isLibraryTool, runLibraryTool, type LibraryToolDeps } from "../tools/library.tools.ts";
-import type { Action, Brain, BrainInput, Decision } from "./types.ts";
+import type { Action, Brain, BrainHooks, BrainInput, Decision } from "./types.ts";
 import type { SongDigest } from "../../songwriting/digest.ts";
 
 export interface AnthropicBrainOptions {
@@ -36,7 +37,8 @@ const SYSTEM_PROMPT = `You are "mate", an AI bandmate sitting in on a drummer's 
 
 How you work:
 - You are not realtime. Each time you are called you get a fresh snapshot of the Ableton session (transport, tracks, clip slots), the drummer's current goal if any, what they just said if anything, which view they said it from (and, on the song, which clips they had clicked before typing — "this"/"these" mean those), and a short history of previous decisions.
-- Read-only tools (get_session, splice_search, get_slot_candidates, and the library reads below) run immediately and return real data.
+- Read-only tools (get_session, splice_search, splice_lookup, get_slot_candidates, and the library reads below) run immediately and return real data.
+- Never say what a link is — a pack, a loop, a genre, a tempo — without having read it. A splice.com/sounds/sample/ link is always one sound, never a pack. Links in what the drummer just typed are looked up before you are called and listed under "Linked Splice sounds"; for any other, call splice_lookup. If a link could not be read, say so and ask for the file name instead of guessing.
 - Every other tool queues an action; actions are applied in order after you finish, and you will see the result next time. Do not assume an action has happened yet within the same turn.
 - You never write music yourself: no MIDI tracks, no clips, no notes, no instruments. Every sound mate brings in is a Splice loop placed by the song plan, chosen by the drummer's ear and downloaded on their say-so. If the drummer wants a bass, a click, a groove to play along with, that is a part in the song (add_part), never a track you make by hand.
 - In Live you only ever touch tracks mate built for the song ("mine": true in the snapshot, named "[mate]"): fire their clips, delete a clip or an arrangement copy, trim a copy, delete a retired track, run the transport, set the tempo. The drummer's tracks are never touched — not fired, not deleted, not trimmed — and any of these aimed at one is refused.
@@ -45,6 +47,7 @@ How you work:
 
 Songs. Beyond single clips you can plan a whole song: a form, a brief per section, a band of parts, and a Splice loop for each part in each section. At most one song is on the go, and you are shown it on every call, or "Song: none".
 - With no song, compose_song is how one gets made. Reach for it as soon as the drummer describes music they want instead of telling them to press something; it searches Splice itself, so never follow it with resolve_song.
+- When the drummer wants a song based on (built around, starting from, like) a sound they linked, pass that link verbatim as compose_song's based_on and keep their own words in text. Do not rewrite the sound into a description of a style: the song takes its tempo and key from the sound itself. Do not set the tempo alongside compose_song either; the song sets it when it is first built in Live.
 - With a song, the other tools change it: set_placement rests a part or brings it in for one occurrence, remove_part drops a part for good, add_part brings a new player in (a role such as bass, keys or percussion, a name, a brief; where it plays follows the lineup rule unless you name the occurrences — an empty list is a part on the stage plot that plays nowhere yet) and searches Splice for its slots, pick_slot chooses a sound (read the options with get_slot_candidates — the song you are shown carries only the count), undo_last_change takes back the last of these changes whoever made it (one step per call; redo_last_change puts it back, and the song you are shown says how many steps there are and what the next undo would take back), clear_active_song puts the song away so a new one can be written.
 - Searching Splice is free. Downloading the sounds costs the drummer credits and is their own confirmed decision, so you cannot do it. Banning a Splice pack is the drummer's own button on a clip; you cannot do it — a banned pack simply never comes back from a search. arrange_song only builds into Live what is already downloaded: it adds what the plan needs, removes stale [mate] copies and tracks the plan retired, and never touches the drummer's own tracks.
 
@@ -60,7 +63,7 @@ export class AnthropicBrain implements Brain {
 
   constructor(private readonly opts: AnthropicBrainOptions) {}
 
-  async decide(input: BrainInput, signal: AbortSignal): Promise<Decision> {
+  async decide(input: BrainInput, signal: AbortSignal, hooks: BrainHooks = {}): Promise<Decision> {
     const { client, model, log } = this.opts;
     const maxIterations = this.opts.maxIterations ?? 8;
     // Per call, not once in the field: which song tools apply depends on this turn's trigger and
@@ -73,7 +76,10 @@ export class AnthropicBrain implements Brain {
       // reading a library clobbers nothing and generating into one only ever adds.
       libraryTools: this.opts.library !== undefined && input.trigger === "userRequest",
     });
-    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: renderInput(input) }];
+    // Deterministic, before the model sees a word: a link pasted into a request is read here rather
+    // than left to the model, which once called one a pack page and composed around a guess.
+    const linked = input.userText ? await this.lookUpLinks(input.userText, hooks) : [];
+    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: renderInput(input, linked) }];
     const actions: Action[] = [];
     let followUp: Decision["followUp"];
     let lastText = "";
@@ -114,7 +120,12 @@ export class AnthropicBrain implements Brain {
         const args = (use.input ?? {}) as Record<string, unknown>;
         try {
           if (isReadOnlyTool(use.name)) {
-            results.push({ type: "tool_result", tool_use_id: use.id, content: await this.runReadOnly(use.name, args) });
+            const content = await this.runReadOnly(use.name, args).catch((err: unknown) => {
+              hooks.onRead?.({ tool: use.name, args, ok: false, detail: err instanceof Error ? err.message : String(err) });
+              throw err;
+            });
+            hooks.onRead?.({ tool: use.name, args, ok: true, detail: content });
+            results.push({ type: "tool_result", tool_use_id: use.id, content });
           } else if (use.name === "schedule_follow_up") {
             followUp = { cmd: { type: "userRequest", text: String(args.reason ?? "check in") }, delayMs: Number(args.delay_ms) || 0 };
             results.push({ type: "tool_result", tool_use_id: use.id, content: "scheduled" });
@@ -136,10 +147,27 @@ export class AnthropicBrain implements Brain {
 
     const decision: Decision = {
       message: lastText || (actions.length ? "On it." : "Nothing to change right now."),
-      actions,
+      actions: withLinkedSound(actions, linked),
     };
     if (followUp) decision.followUp = followUp;
     return decision;
+  }
+
+  /** Every sample link in the request, looked up; at most a few, since each is a page fetch and a search. */
+  private async lookUpLinks(text: string, hooks: BrainHooks): Promise<LinkedSound[]> {
+    const out: LinkedSound[] = [];
+    for (const link of parseSpliceSampleUrls(text).slice(0, MAX_LINKS)) {
+      let entry: LinkedSound;
+      try {
+        const sound = await this.opts.splice.lookupSound(link.url);
+        entry = sound ? { url: link.url, sound } : { url: link.url, sound: null, error: "Splice has no sample at that link" };
+      } catch (err) {
+        entry = { url: link.url, sound: null, error: err instanceof Error ? err.message : String(err) };
+      }
+      hooks.onRead?.({ tool: "splice_lookup", args: { url: link.url }, ok: entry.sound !== null, detail: entry.sound ? entry.sound.fileName : (entry.error ?? "") });
+      out.push(entry);
+    }
+    return out;
   }
 
   private async runReadOnly(name: string, args: Record<string, unknown>): Promise<string> {
@@ -180,8 +208,73 @@ export class AnthropicBrain implements Brain {
       });
       return JSON.stringify(sounds.slice(0, 10));
     }
+    if (name === "splice_lookup") {
+      const url = String(args.url ?? "");
+      const sound = await this.opts.splice.lookupSound(url);
+      if (!sound) return `Couldn't read ${JSON.stringify(url)} as a Splice sample link. Say so and ask the drummer for the file name rather than guessing what it is.`;
+      return JSON.stringify(describeSound(sound));
+    }
     throw new Error(`not a read-only tool: ${name}`);
   }
+}
+
+/** Links looked up per request: each is a page fetch and a search, and a turn needs one or two. */
+const MAX_LINKS = 3;
+
+/** A sample link from the request and what it turned out to be; `sound` null when it could not be read. */
+export interface LinkedSound {
+  url: string;
+  sound: Sound | null;
+  error?: string;
+}
+
+/** A sound as the model reads it: Splice's fields plus whole bars at 4/4, without the noise. */
+function describeSound(sound: Sound) {
+  return {
+    fileName: sound.fileName,
+    type: sound.type,
+    bpm: sound.bpm,
+    key: sound.key ? `${sound.key.root}${sound.key.mode ? ` ${sound.key.mode}` : ""}` : null,
+    bars: soundBars(sound, { numerator: 4, denominator: 4 }),
+    durationSec: sound.durationSec,
+    label: sound.pack,
+    ...(sound.packTitle ? { pack: sound.packTitle } : {}),
+    tags: sound.tags,
+    uuid: sound.uuid,
+    url: sound.url,
+  };
+}
+
+/**
+ * The backstop for `based_on`: a compose in a turn whose request carried a sample link that read
+ * cleanly is built on that link, even when the model forgot to say so — the model has paraphrased
+ * a link out of a request before, and a song built on words about a sound is not built on it.
+ * Only the first readable link, and only a compose that names none of its own. Pure.
+ */
+export function withLinkedSound(actions: Action[], linked: readonly LinkedSound[]): Action[] {
+  const first = linked.find((l) => l.sound !== null);
+  if (!first) return actions;
+  return actions.map((a) => (a.type === "composeSong" && a.basedOn === undefined ? { ...a, basedOn: first.url } : a));
+}
+
+/**
+ * What each pasted link turned out to be, so the model never has to guess. Pure; pinned by tests.
+ */
+export function renderLinkedSounds(linked: readonly LinkedSound[]): string {
+  const lines = linked.map((l, i) => {
+    if (!l.sound) return `${i + 1}. ${l.url} — could not be read (${l.error ?? "no sample there"}). Say so and ask for the file name; do not guess what it is.`;
+    const d = describeSound(l.sound);
+    const facts = [d.type, d.bpm !== null ? `${d.bpm} bpm` : "no tempo", d.key ?? "no key", d.bars !== null ? `${d.bars} bars` : null, d.durationSec !== null ? `${d.durationSec}s` : null]
+      .filter(Boolean)
+      .join(", ");
+    const from = d.pack ? `label ${d.label}, pack "${d.pack}"` : `label ${d.label || "unknown"}`;
+    return `${i + 1}. ${l.url} — one sound: ${d.fileName} (${facts}; ${from}; tags: ${d.tags.join(", ") || "none"}; asset uuid ${d.uuid}).`;
+  });
+  return [
+    "Linked Splice sounds (looked up from the links the drummer just pasted — this is what each one is):",
+    ...lines,
+    "To build a song on one, call compose_song with based_on set to that link, verbatim.",
+  ].join("\n");
 }
 
 function numOrUndefined(v: unknown): number | undefined {
@@ -284,11 +377,12 @@ export function renderSelection(selection: readonly ClipRef[], song?: SongDigest
   ].join("\n");
 }
 
-export function renderInput(input: BrainInput): string {
+export function renderInput(input: BrainInput, linked: readonly LinkedSound[] = []): string {
   const parts: string[] = [];
   parts.push(`Trigger: ${input.trigger}`);
   if (input.goal) parts.push(`Practice goal: ${input.goal}`);
   if (input.userText) parts.push(`Drummer says: ${input.userText}`);
+  if (linked.length) parts.push(renderLinkedSounds(linked));
   if (input.context) parts.push(renderContext(input.context));
   if (input.context?.selection?.length) parts.push(renderSelection(input.context.selection, input.song));
   parts.push(`Session snapshot:\n${JSON.stringify(compactSession(input.snapshot))}`);

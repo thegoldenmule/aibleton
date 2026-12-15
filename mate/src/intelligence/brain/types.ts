@@ -34,7 +34,11 @@ export type Action =
    * means the active song, and which one that is is read when the action is applied, not when the
    * brain decided on it — that is what lets a compose and an edit of it queue in the same turn.
    */
-  | { type: "composeSong"; text: string; name?: string }
+  /**
+   * `basedOn` is a Splice sample link (or its hash) the song is to be built on, verbatim: the
+   * service looks the sound up itself rather than trusting anything the model said about it.
+   */
+  | { type: "composeSong"; text: string; name?: string; basedOn?: string }
   | { type: "clearActiveSong" }
   | { type: "resolveSong" }
   | { type: "pickSlot"; slotId: string; soundUuid: string }
@@ -105,7 +109,25 @@ export interface BrainInput {
   song?: SongDigest;
 }
 
+/** A read-only tool call the brain made while deciding: what it looked at, for the journal. */
+export interface ToolRead {
+  tool: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  /** The answer (or the error), as long as the brain got it; the journal trims it. */
+  detail: string;
+}
+
+/**
+ * Side channels out of a decision in flight. Reads are not actions and change nothing, so they
+ * never ride the `Decision`; they are reported as they happen, which also keeps the trace of a turn
+ * that failed halfway.
+ */
+export interface BrainHooks {
+  onRead?(read: ToolRead): void;
+}
+
 export interface Brain {
   readonly kind: "anthropic" | "scripted";
-  decide(input: BrainInput, signal: AbortSignal): Promise<Decision>;
+  decide(input: BrainInput, signal: AbortSignal, hooks?: BrainHooks): Promise<Decision>;
 }

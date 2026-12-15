@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import { spliceSampleHash } from "@aibleton/protocol";
 import type { Action } from "../brain/types.ts";
 
 type Tool = Anthropic.Beta.BetaTool;
@@ -36,6 +37,11 @@ export const SONG_COMPOSE_TOOLS: Tool[] = [
       properties: {
         text: { ...str, description: "What the song should be, in the drummer's own words where you have them" },
         name: { ...str, description: "Optional title; one is made up from the brief otherwise" },
+        based_on: {
+          ...str,
+          description:
+            "A Splice sample link the drummer wants the song built on, copied verbatim (https://splice.com/sounds/sample/<hash>/...). The song then takes that sound's tempo and key and plays it. Leave it out when they gave no link.",
+        },
       },
       required: ["text"],
     },
@@ -132,7 +138,9 @@ export function songToolToAction(name: string, input: Record<string, unknown>): 
     case "compose_song": {
       const text = String(input.text ?? "");
       const title = typeof input.name === "string" ? input.name.trim() : "";
-      return title ? { type: "composeSong", text, name: title } : { type: "composeSong", text };
+      // Only a real sample link or hash: a model that paraphrased the link into words has nothing to pass.
+      const basedOn = typeof input.based_on === "string" && spliceSampleHash(input.based_on) ? input.based_on.trim() : "";
+      return { type: "composeSong", text, ...(title ? { name: title } : {}), ...(basedOn ? { basedOn } : {}) };
     }
     case "clear_active_song":
       return { type: "clearActiveSong" };

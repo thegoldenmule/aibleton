@@ -7,7 +7,7 @@ import { ScriptedBriefer } from "../src/songwriting/briefer/index.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
 import { BANDS_PER_NEW_GENRE } from "../src/songwriting/compose.ts";
 import { BannedPackError } from "../src/songwriting/resolve.ts";
-import { NoActiveSongError, NothingToRedoError, NothingToUndoError, SongAlreadyActiveError } from "../src/songwriting/service.ts";
+import { LinkedSoundError, NoActiveSongError, NothingToRedoError, NothingToUndoError, SongAlreadyActiveError } from "../src/songwriting/service.ts";
 import type { Activity } from "@aibleton/protocol";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { FakeSongwriting, seedLibrary, songServiceHarness } from "./helpers/song-service.ts";
@@ -93,6 +93,47 @@ describe("SongService.compose", () => {
     expect(second.id).not.toBe(first.id);
     expect(h.store.getSong()?.id).toBe(second.id);
     expect(await h.songs.get(first.id)).not.toBeNull();
+  });
+});
+
+describe("SongService.compose based on a linked sound", () => {
+  const LINK = `https://splice.com/sounds/sample/${"c2".repeat(32)}/origin`;
+
+  test("the link is looked up first and the trail says what it turned out to be", async () => {
+    const splice = new FakeSplice();
+    splice.linked.set(LINK, {
+      uuid: "59f4bc17-1008-42f3-805d-85db907c2e01",
+      fileName: "OS_UMS_133_songstarter_closure_C#m.wav",
+      bpm: 133,
+      key: { root: "C#", mode: "minor" },
+      durationSec: 14.4,
+      type: "loop",
+      pack: "Origin Sound",
+      packTitle: "under my skin - soulful rnb",
+      tags: ["soul", "rnb"],
+      url: LINK,
+    });
+    const h = await ready({ splice });
+    await h.service.compose({ text: "a song on this", basedOn: LINK, signal: never });
+    expect(splice.calls[0]).toEqual({ method: "lookupSound", args: [LINK] });
+    const step = h.store.getTranscript().find((t) => t.kind === "step" && t.text.startsWith("looked up the linked sound"));
+    expect(step?.text).toBe("looked up the linked sound: OS_UMS_133_songstarter_closure_C#m.wav");
+    expect(step?.fields).toContainEqual({ label: "from", value: "Origin Sound — under my skin - soulful rnb" });
+  });
+
+  test("a link that names no sound stops the compose before any model call: no song built on a guess", async () => {
+    const h = await ready({ splice: new FakeSplice() });
+    await expect(h.service.compose({ text: "a song on this", basedOn: LINK, signal: never })).rejects.toBeInstanceOf(LinkedSoundError);
+    expect(h.briefer.calls).toHaveLength(0);
+    expect(h.store.getSong()).toBeNull();
+
+    const down = new FakeSplice();
+    down.lookupSound = async () => {
+      throw new Error("HTTP 503");
+    };
+    const h2 = await ready({ splice: down });
+    await expect(h2.service.compose({ text: "a song on this", basedOn: LINK, signal: never })).rejects.toThrow("HTTP 503");
+    expect(h2.briefer.calls).toHaveLength(0);
   });
 });
 

@@ -18,6 +18,18 @@ export const SPLICE_READ_TOOLS: Tool[] = [
       required: ["query"],
     },
   },
+  {
+    name: "splice_lookup",
+    description:
+      "Look up the one sound a Splice sample link names (https://splice.com/sounds/sample/<hash>/...): file name, BPM, key, bars, loop or one-shot, label, pack and tags. Free and immediate. A /sounds/sample/ link is always a single sound, never a pack; read it with this before saying anything about what it is. Links in what the drummer just typed are already looked up for you.",
+    input_schema: {
+      type: "object",
+      properties: { url: { type: "string", description: "The sample link, or its 64-character hash" } },
+      required: ["url"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
 ];
 
 export const SPLICE_ACTION_TOOLS: Tool[] = [
