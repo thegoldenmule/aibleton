@@ -1,8 +1,8 @@
 import type { Band, BandPart } from "./bands.ts";
 import { parseForm } from "./form.ts";
 import { songLineup } from "./song-lineup.ts";
-import { LOOP_BARS, SongPlanSchema, beatsPerBar, keyName, sampleSlotId } from "./songs.ts";
-import type { LoopBars, Placement, SampleSlot, SongBrief, SongOccurrence, SongPlan, SongTrack } from "./songs.ts";
+import { LOOP_BARS, SongPlanSchema, anchorCandidate, beatsPerBar, keyName, sampleSlotId } from "./songs.ts";
+import type { LoopBars, Placement, SampleSlot, SongAnchor, SongBrief, SongOccurrence, SongPlan, SongTrack } from "./songs.ts";
 import type { Template } from "./templates.ts";
 
 /** Loop length used for a part the brief says nothing about. */
@@ -38,8 +38,13 @@ function distinct(words: readonly (string | null | undefined)[]): string[] {
   return out;
 }
 
-/** A fresh, unresolved sample slot for a part in a section: its Splice query composed from the briefs. */
-export function buildSlot(template: Template, brief: SongBrief, part: BandPart, label: string): SampleSlot {
+/**
+ * A fresh sample slot for a part in a section: its Splice query composed from the briefs. Unresolved,
+ * except for the part playing the song's anchor (`brief.anchor`, given `anchor`): that slot opens
+ * with the anchor as its one candidate and its pick, so the sound the song is built on is in the
+ * plan before any search, and wherever the part is brought in later.
+ */
+export function buildSlot(template: Template, brief: SongBrief, part: BandPart, label: string, anchor?: SongAnchor): SampleSlot {
   const note = brief.parts.find((p) => p.partId === part.id);
   const section = template.sections[label];
   const sectionNote = brief.sections.find((s) => s.label === label);
@@ -54,8 +59,9 @@ export function buildSlot(template: Template, brief: SongBrief, part: BandPart, 
     tags,
     loopBars: note?.loopBars ?? DEFAULT_LOOP_BARS,
     resolved: null,
-    candidates: [],
-    pickedUuid: null,
+    ...(anchor && brief.anchor?.partId === part.id
+      ? { candidates: [anchorCandidate(anchor, brief.timeSignature)], pickedUuid: anchor.uuid }
+      : { candidates: [], pickedUuid: null }),
   };
 }
 
@@ -81,10 +87,11 @@ export function buildPlacement(slot: SampleSlot, occurrence: SongOccurrence): Pl
  * form as a timeline, and for each occurrence a placement per part that
  * plays in it (`songLineup`), looping the part's sample slot for that
  * section label to fill the occurrence's bars. A slot exists only for a
- * part x label that is played somewhere; the rest is silence. Pure; the
- * same inputs always yield the same plan.
+ * part x label that is played somewhere; the rest is silence. A song built
+ * on a sound passes it as `anchor`, and its part's slots open picked on it.
+ * Pure; the same inputs always yield the same plan.
  */
-export function layoutSong(template: Template, band: Band, brief: SongBrief): SongPlan {
+export function layoutSong(template: Template, band: Band, brief: SongBrief, anchor?: SongAnchor): SongPlan {
   const timeSignature = brief.timeSignature;
   const bpb = beatsPerBar(timeSignature);
 
@@ -122,7 +129,7 @@ export function layoutSong(template: Template, band: Band, brief: SongBrief): So
       const id = sampleSlotId(part.id, occurrence.label);
       let slot = slotById.get(id);
       if (!slot) {
-        slot = buildSlot(template, brief, part, occurrence.label);
+        slot = buildSlot(template, brief, part, occurrence.label, anchor);
         slotById.set(id, slot);
         slots.push(slot);
       }

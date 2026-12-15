@@ -24,6 +24,13 @@ export const ROLES = [
 ] as const;
 export type Role = (typeof ROLES)[number];
 
+/**
+ * The role of a part that plays a whole mix: a songstarter or construction-kit loop that already
+ * carries groove and harmony. Only a song's anchor gets one — no recipe staffs it and no picker
+ * offers it, which is why it is not in `ROLES`.
+ */
+export const FULL_MIX_ROLE = "full mix";
+
 /** Part ids are stable keys, so they are restricted to a slug shape. */
 export const PartIdSchema = z
   .string()

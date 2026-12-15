@@ -128,6 +128,11 @@ export const SongBriefSchema = z.object({
     addParts: z.array(AddedPartSchema).max(MAX_ADDED_PARTS),
     notes: z.string(),
   }),
+  /**
+   * Which part plays the song's anchor (`request.anchor`), when it has one. Set by mate, never
+   * the model: compose decides the part before the brief and pins it on the way out.
+   */
+  anchor: z.object({ partId: z.string().min(1) }).optional(),
 });
 export type SongBrief = z.infer<typeof SongBriefSchema>;
 
@@ -312,11 +317,38 @@ export const SongPlanSchema = SongPlanShape.superRefine((plan, ctx) => {
 });
 export type SongPlan = z.infer<typeof SongPlanSchema>;
 
+/**
+ * The one Splice sound a song is built on: the sample the drummer linked, looked up once at
+ * compose and written down whole, because it came from outside and every later search, pick and
+ * replay leans on it. A loop only — a song cannot be laid out over a one-shot. `url` is the
+ * sample's page; `genres` are the page's genre tags (empty when Splice did not say).
+ */
+export const SongAnchorSchema = z.object({
+  uuid: z.string().min(1),
+  fileName: z.string(),
+  url: z.string(),
+  bpm: z.number().nullable(),
+  key: SoundKeySchema.nullable(),
+  durationSec: z.number().nullable(),
+  /** MCP's "pack", which is really the label ("Origin Sound"). Bans key on it. */
+  pack: z.string(),
+  /** The pack's own title, when the sample page named it. */
+  packTitle: z.string().optional(),
+  tags: z.array(z.string()),
+  genres: z.array(z.string()).default([]),
+  /** Whole bars at its own tempo in 4/4, or null when not derivable. */
+  bars: z.number().int().positive().nullable(),
+  type: z.literal("loop"),
+});
+export type SongAnchor = z.infer<typeof SongAnchorSchema>;
+
 export const SongRequestSchema = z.object({
   /** What the drummer typed. */
   text: z.string().min(1),
   /** Seed for the deterministic picks, so the same request reproduces. */
   seed: z.number().int(),
+  /** The sound the song is built on, when the drummer linked one. */
+  anchor: SongAnchorSchema.optional(),
 });
 export type SongRequest = z.infer<typeof SongRequestSchema>;
 
@@ -337,6 +369,42 @@ export const SongSchema = z.object({
   createdAt: z.number(),
 });
 export type Song = z.infer<typeof SongSchema>;
+
+/** The song's anchor and the part that plays it, or null when it was not built on a sound (or the part is gone). */
+export function songAnchor(song: Pick<Song, "request" | "brief" | "band">): { anchor: SongAnchor; partId: string } | null {
+  const anchor = song.request.anchor;
+  const partId = song.brief.anchor?.partId;
+  if (!anchor || !partId || !song.band.parts.some((p) => p.id === partId)) return null;
+  return { anchor, partId };
+}
+
+/**
+ * The anchor as a slot candidate: what the anchor part's slots open with and keep through every
+ * re-search. `score` is the resolver's to fill in; a slot made outside a search carries 0.
+ */
+export function anchorCandidate(anchor: SongAnchor, sig: TimeSignature, score = 0): SpliceCandidate {
+  return {
+    uuid: anchor.uuid,
+    fileName: anchor.fileName,
+    url: anchor.url,
+    bpm: anchor.bpm,
+    key: anchor.key,
+    durationSec: anchor.durationSec,
+    pack: anchor.pack,
+    tags: anchor.tags,
+    bars: loopBarsAt(anchor, sig),
+    score,
+  };
+}
+
+/** Whole bars a loop spans at its own tempo in `sig`, or null when it is not a clean bar count. */
+export function loopBarsAt(sound: { bpm: number | null; durationSec: number | null }, sig: TimeSignature): number | null {
+  if (sound.bpm === null || sound.durationSec === null || sound.bpm <= 0) return null;
+  const bars = (sound.durationSec * sound.bpm) / 60 / beatsPerBar(sig);
+  const rounded = Math.round(bars);
+  if (rounded < 1 || Math.abs(bars - rounded) > 0.2) return null;
+  return rounded;
+}
 
 /** Beats in one bar for a time signature, in quarter-note beats as Ableton counts them. */
 export function beatsPerBar(sig: TimeSignature): number {

@@ -160,12 +160,15 @@ export type DeleteBanResponse = z.infer<typeof DeleteBanResponseSchema>;
 
 /**
  * Body of `POST /songs/compose`. `seed` drives the deterministic template and
- * band picks and is chosen from the clock when omitted.
+ * band picks and is chosen from the clock when omitted. `basedOn` is a Splice
+ * sample link (or its 64-hex hash) the song is built on; a link that names no
+ * sound is a 422 and nothing is composed.
  */
 export const ComposeSongRequestSchema = z.object({
   text: z.string().min(1),
   seed: z.number().int().optional(),
   name: z.string().min(1).optional(),
+  basedOn: z.string().min(1).optional(),
 });
 export type ComposeSongRequest = z.infer<typeof ComposeSongRequestSchema>;
 

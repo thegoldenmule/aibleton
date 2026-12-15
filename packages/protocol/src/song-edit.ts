@@ -144,7 +144,7 @@ export function applyAddedPart(song: Song, part: BandPart, occurrences: readonly
     const id = sampleSlotId(part.id, occ.label);
     let slot = slots.find((s) => s.id === id);
     if (!slot) {
-      slot = buildSlot(song.template, song.brief, part, occ.label);
+      slot = buildSlot(song.template, song.brief, part, occ.label, song.request.anchor);
       slots.push(slot);
     }
     return buildPlacement(slot, occ);
@@ -202,7 +202,7 @@ export function setPlacement(song: Song, partId: string, occurrence: number, pla
   const slotId = sampleSlotId(partId, occ.label);
   if (plays) {
     const existing = plan.slots.find((s) => s.id === slotId);
-    const slot = existing ?? buildSlot(song.template, song.brief, part, occ.label);
+    const slot = existing ?? buildSlot(song.template, song.brief, part, occ.label, song.request.anchor);
     const placements = [...plan.placements, buildPlacement(slot, occ)].sort((a, b) => a.partId.localeCompare(b.partId) || a.occurrence - b.occurrence);
     return SongSchema.parse({ ...song, plan: { ...plan, slots: existing ? plan.slots : [...plan.slots, slot], placements } });
   }
