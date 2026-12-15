@@ -97,10 +97,12 @@ export function applyMateEvent(state: StateResponse, event: MateEvent, opts: Fol
     case "queue.changed":
       return { ...state, queued: event.queued };
     // Nothing in `StateResponse` describes these: a cancellation is a fact about
-    // a request, an applied action is a trace of what reached Live, and download
-    // progress is its own stream. Same reference, so replaying them is free.
+    // a request, an applied action is a trace of what reached Live, a tool read a
+    // trace of what the brain looked at, and download progress is its own stream.
+    // Same reference, so replaying them is free.
     case "cancelled":
     case "action.applied":
+    case "tool.read":
     case "download.progress":
       return state;
     default: {

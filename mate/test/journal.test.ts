@@ -76,6 +76,9 @@ describe("event classification", () => {
       { type: "message", text: "hi", requestId: "r1" },
       { type: "goal.changed", goal: "keep time at 120" },
       { type: "action.applied", action: "setTempo", ok: true, requestId: "r1" },
+      // What the brain read on the way to a decision: the trace that says which link it looked at.
+      { type: "tool.read", tool: "splice_lookup", args: '{"url":"https://splice.com/sounds/sample/abc"}', ok: true, detail: "OS_UMS_133.wav", requestId: "r1" },
+      { type: "tool.read", tool: "splice_search", args: '{"query":"rhodes"}', ok: false },
       { type: "transcript.appended", entry: { id: "tx1", at: 5, role: "mate", kind: "reply", text: "sure", fields: [] } },
       { type: "command.received", command: { id: "c1", at: 4, source: "api", type: "userRequest", summary: "go" } },
     ];

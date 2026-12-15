@@ -43,6 +43,20 @@ export const MateEventSchema = z.discriminatedUnion("type", [
     /** The machine request the action set belongs to; absent for anything not run by the loop. */
     requestId: z.string().optional(),
   }),
+  /**
+   * A read-only tool the brain used while deciding — what it looked at, trimmed. A trace like
+   * `action.applied`, so a turn can be read back later: what it searched for, which link it read.
+   */
+  z.object({
+    type: z.literal("tool.read"),
+    tool: z.string(),
+    /** The arguments as JSON, trimmed. */
+    args: z.string(),
+    ok: z.boolean(),
+    /** The start of the answer, or the error. */
+    detail: z.string().optional(),
+    requestId: z.string().optional(),
+  }),
   z.object({ type: z.literal("adapters"), status: AdapterStatusSchema }),
   z.object({ type: z.literal("goal.changed"), goal: z.string().nullable() }),
   z.object({ type: z.literal("song.changed"), song: SongSchema.nullable() }),

@@ -14,6 +14,7 @@ export const DURABLE_EVENT_TYPES = [
   "command.received",
   "message",
   "action.applied",
+  "tool.read",
   "goal.changed",
   "song.changed",
   "transcript.appended",
@@ -73,6 +74,15 @@ export const JournaledEventSchema = z.discriminatedUnion("type", [
     detail: z.string().optional(),
     requestId: z.string().optional(),
   }),
+  /** Journaled and folded to a no-op on replay, like `action.applied`: a trace of what the brain read. */
+  z.object({
+    type: z.literal("tool.read"),
+    tool: z.string(),
+    args: z.string(),
+    ok: z.boolean(),
+    detail: z.string().optional(),
+    requestId: z.string().optional(),
+  }),
   z.object({ type: z.literal("goal.changed"), goal: z.string().nullable() }),
   z.object({ type: z.literal("song.changed"), songId: z.string().nullable() }),
   z.object({ type: z.literal("transcript.appended"), entry: TranscriptEntrySchema }),
@@ -100,6 +110,15 @@ export function toJournaled(event: MateEvent): JournaledEvent | null {
       return {
         type: "action.applied",
         action: event.action,
+        ok: event.ok,
+        ...(event.detail === undefined ? {} : { detail: event.detail }),
+        ...(event.requestId === undefined ? {} : { requestId: event.requestId }),
+      };
+    case "tool.read":
+      return {
+        type: "tool.read",
+        tool: event.tool,
+        args: event.args,
         ok: event.ok,
         ...(event.detail === undefined ? {} : { detail: event.detail }),
         ...(event.requestId === undefined ? {} : { requestId: event.requestId }),
@@ -141,6 +160,7 @@ export function fromJournaled(event: JournaledEvent, resolveSong: (songId: strin
     case "command.received":
     case "message":
     case "action.applied":
+    case "tool.read":
     case "goal.changed":
     case "transcript.appended":
       return event;
