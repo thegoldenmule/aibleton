@@ -27,7 +27,7 @@ import { describeStep } from "../../songwriting/arrange.ts";
 import { downloadPlan } from "../../songwriting/download.ts";
 import { EmptyLibraryError } from "../../songwriting/pick.ts";
 import { BannedPackError, NotACandidateError, SlotNotFoundError } from "../../songwriting/resolve.ts";
-import { NothingToRedoError, NothingToUndoError, type SongService } from "../../songwriting/service.ts";
+import { LinkedSoundError, NothingToRedoError, NothingToUndoError, type SongService } from "../../songwriting/service.ts";
 
 /**
  * The drummer's clicks. Every song operation lives in `SongService`; this file
@@ -78,6 +78,7 @@ export function songRoutes(deps: SongRouteDeps): Hono {
         text: opts.text,
         ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
         ...(opts.name !== undefined ? { name: opts.name } : {}),
+        ...(opts.basedOn !== undefined ? { basedOn: opts.basedOn } : {}),
         signal: c.req.raw.signal,
         replaceActive: true,
       });
@@ -90,6 +91,8 @@ export function songRoutes(deps: SongRouteDeps): Hono {
       if (err instanceof ModelRefusedError) {
         return c.json({ error: err.message, category: err.category }, 422);
       }
+      // The link was read and names nothing a song can be built on: the drummer's input, not our failure.
+      if (err instanceof LinkedSoundError) return c.json({ error: err.message }, 422);
       const message = err instanceof Error ? err.message : String(err);
       deps.log.warn(`compose failed: ${message}`);
       return c.json({ error: `could not compose a song: ${message}` }, 502);

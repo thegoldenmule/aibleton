@@ -27,12 +27,16 @@ What you return, as JSON matching the schema you were given:
 - templateFeedback.form: a revised form string using only the letters the template already has, or null to keep the form. Change it only when the request clearly needs a different shape or length. notes: one line of reasoning.
 - bandFeedback.addParts: up to ${MAX_ADDED_PARTS} parts to add when something essential is missing (role, stage name, Splice brief), else an empty list. notes: one line of reasoning.
 
+When the song is built on a linked sound:
+- You are told which part plays it. That sound is the centre of the song: build everything around it. Its tempo and key are the song's (they are fixed after you answer, so match them), keep its part, give that part the sound's own loop length, and have it play in most occurrences — rest it only where a section clearly needs the space.
+- Choose genres, descriptors and the other parts' sounds so they sit with it. A full-mix loop (a songstarter) already carries groove and harmony: keep only the parts that add something it lacks, set keep=false on any that would double it, and keep the rest sparse.
+
 Rules:
 - Reference only the part ids and section letters you were given; anything else is dropped.
 - Be decisive and concrete. Search words should be things a sample library actually tags, not prose.
 - Do not restate the inputs. Return only the JSON object.`;
 
-/** Render the user turn: the request, the template and the band, plainly. */
+/** Render the user turn: the request, the template, the band and the sound the song is built on, plainly. */
 export function renderBriefPrompt(input: BriefInput): string {
   const { text, template, band } = input;
   const entries = parseForm(template.form);
@@ -50,6 +54,16 @@ export function renderBriefPrompt(input: BriefInput): string {
   band.parts.forEach((part, i) => {
     lines.push(`${i + 1}. id=${part.id} role=${part.role} name=${JSON.stringify(part.name)}: ${part.brief}`);
   });
+  if (input.anchor) {
+    const { sound, partId } = input.anchor;
+    const key = sound.key ? `${sound.key.root}${sound.key.mode ? ` ${sound.key.mode}` : ""}` : "no key";
+    lines.push("");
+    lines.push(`The song is built on this Splice sound, played by part id=${partId}:`);
+    lines.push(`- file ${sound.fileName}, from ${sound.packTitle ? `${JSON.stringify(sound.packTitle)} by ${sound.pack}` : sound.pack || "an unknown pack"}`);
+    lines.push(`- ${sound.bpm ?? "unknown"} bpm, ${key}, ${sound.bars ?? "unknown"} bars`);
+    if (sound.tags.length) lines.push(`- tags: ${sound.tags.join(", ")}`);
+    lines.push("Build the song around this sound.");
+  }
   lines.push("");
   lines.push("Write the brief.");
   return lines.join("\n");

@@ -1,5 +1,5 @@
 import { ROLES, bandGenre, bandRoles, formTotalBars, genreKey, parseForm } from "@aibleton/protocol";
-import type { Band, Template } from "@aibleton/protocol";
+import type { Band, SongAnchor, Template } from "@aibleton/protocol";
 import { mulberry32 } from "@aibleton/protocol";
 
 /**
@@ -188,12 +188,38 @@ function best<T>(items: readonly T[], score: (item: T) => number, seed: number):
  * with — a `find_bands` that disagreed with `compose_song` would be worse
  * than no search at all.
  */
-export function scoreBand(band: Band, tokens: readonly string[]): number {
+export function scoreBand(band: Band, tokens: readonly string[], anchor?: AnchorFit): number {
   const keys = genreKeysIn(tokens);
   let score = matchesGenre(band, keys) ? GENRE_SCORE : 0;
   const has = new Set(bandRoles(band));
   for (const role of rolesIn(tokens)) if (has.has(role)) score += ROLE_SCORE;
+  if (anchor) {
+    // The sound's own genre tags outrank anything the words say: they are what it is.
+    if (matchesGenre(band, anchorGenreKeys(anchor.anchor))) score += ANCHOR_GENRE_SCORE;
+    if (has.has(anchor.role)) score += ANCHOR_ROLE_SCORE;
+  }
   return score;
+}
+
+/** A sound the song is built on, and the role that plays it (`anchorRole`). */
+export interface AnchorFit {
+  anchor: Pick<SongAnchor, "genres" | "bpm">;
+  role: string;
+}
+
+/** A band in the anchor's genre beats one the request's words name; fielding its role is a strong nudge. */
+export const ANCHOR_GENRE_SCORE = 2 * GENRE_SCORE;
+export const ANCHOR_ROLE_SCORE = 2 * ROLE_SCORE;
+
+/** The genre keys a sound's genre tags answer to, each tag whole and word by word. */
+export function anchorGenreKeys(anchor: Pick<SongAnchor, "genres">): Set<string> {
+  const keys = new Set<string>();
+  for (const genre of anchor.genres) {
+    keys.add(genreKey(genre));
+    for (const word of tokenize(genre)) keys.add(genreKey(word));
+  }
+  keys.delete("");
+  return keys;
 }
 
 /**
@@ -201,13 +227,18 @@ export function scoreBand(band: Band, tokens: readonly string[]): number {
  * then to the length they imply. A template with no bpm scores nothing on
  * tempo rather than being pushed below one that is merely far off.
  */
-export function scoreTemplate(template: Template, tokens: readonly string[]): number {
-  const bpm = bpmHint(tokens);
+export function scoreTemplate(template: Template, tokens: readonly string[], anchor?: Pick<SongAnchor, "bpm">): number {
+  // A sound the song is built on sets the tempo; the words only guess at one.
+  const pinned = anchor?.bpm ?? null;
+  const bpm = pinned ?? bpmHint(tokens);
   const bars = barsHint(tokens);
   let score = 0;
   if (bpm !== null && template.bpm !== undefined) {
     // 10 points at an exact match, fading to 0 forty bpm away.
-    score += Math.max(0, GENRE_SCORE - Math.abs(template.bpm - bpm) / 4);
+    const fit = (d: number) => Math.max(0, GENRE_SCORE - d / 4);
+    score += fit(Math.abs(template.bpm - bpm));
+    // A sound plays in half or double time too, but a form saved at its own tempo fits better.
+    if (pinned !== null) score = Math.max(score, 0.6 * fit(Math.min(Math.abs(template.bpm * 2 - bpm), Math.abs(template.bpm / 2 - bpm))));
   }
   if (bars !== null) {
     const total = formTotalBars(parseForm(template.form));
@@ -221,10 +252,10 @@ export function scoreTemplate(template: Template, tokens: readonly string[]): nu
  * `metadata.genre`, role words score bands that field that role.
  * @throws EmptyLibraryError when `bands` is empty.
  */
-export function pickBand(bands: readonly Band[], text: string, seed: number): Band {
+export function pickBand(bands: readonly Band[], text: string, seed: number, anchor?: AnchorFit): Band {
   if (bands.length === 0) throw new EmptyLibraryError("bands");
   const tokens = tokenize(text);
-  return best(bands, (band) => scoreBand(band, tokens), seed);
+  return best(bands, (band) => scoreBand(band, tokens, anchor), seed);
 }
 
 /**
@@ -233,8 +264,8 @@ export function pickBand(bands: readonly Band[], text: string, seed: number): Ba
  * Templates without a bpm are neutral on tempo rather than penalised.
  * @throws EmptyLibraryError when `templates` is empty.
  */
-export function pickTemplate(templates: readonly Template[], text: string, seed: number): Template {
+export function pickTemplate(templates: readonly Template[], text: string, seed: number, anchor?: Pick<SongAnchor, "bpm">): Template {
   if (templates.length === 0) throw new EmptyLibraryError("templates");
   const tokens = tokenize(text);
-  return best(templates, (template) => scoreTemplate(template, tokens), seed);
+  return best(templates, (template) => scoreTemplate(template, tokens, anchor), seed);
 }

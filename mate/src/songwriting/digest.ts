@@ -1,4 +1,4 @@
-import { keyName, parseForm, slotDownloaded } from "@aibleton/protocol";
+import { keyName, parseForm, slotDownloaded, songAnchor } from "@aibleton/protocol";
 import type { Song, SongHistory } from "@aibleton/protocol";
 
 /**
@@ -56,6 +56,11 @@ export interface SongDigest {
   name: string;
   /** What the drummer asked for. */
   request: string;
+  /**
+   * The Splice sound the song is built on and the part that plays it, when it has one. Its part's
+   * slots are pinned to it and stay so through every re-search (a ban on its pack aside).
+   */
+  basedOn?: { fileName: string; url: string; partId: string };
   key: string;
   bpm: number;
   meter: string;
@@ -97,6 +102,7 @@ function collapse(indexes: readonly number[]): string {
 export function songDigest(song: Song, history?: SongHistory | null): SongDigest {
   const { plan } = song;
   const stacks = history && history.songId === song.id ? history : null;
+  const anchored = songAnchor(song);
   const fileNameOf = (slotId: string, uuid: string): string | null => {
     const slot = plan.slots.find((s) => s.id === slotId)!;
     if (slot.resolved?.soundUuid === uuid) return slot.resolved.fileName;
@@ -142,6 +148,7 @@ export function songDigest(song: Song, history?: SongHistory | null): SongDigest
     id: song.id,
     name: song.name,
     request: song.request.text,
+    ...(anchored ? { basedOn: { fileName: anchored.anchor.fileName, url: anchored.anchor.url, partId: anchored.partId } } : {}),
     key: keyName(plan.key),
     bpm: plan.bpm,
     meter: `${plan.timeSignature.numerator}/${plan.timeSignature.denominator}`,

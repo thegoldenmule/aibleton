@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { slotDownloaded, type BandLogEntry, type Song } from "@aibleton/protocol";
+import { foldSongLog, slotDownloaded, type BandLogEntry, type Song } from "@aibleton/protocol";
 import { ScriptedBriefer } from "../src/songwriting/briefer/index.ts";
 import { defaultBrief } from "../src/songwriting/briefer/scripted.ts";
 import { BANDS_PER_NEW_GENRE } from "../src/songwriting/compose.ts";
@@ -11,7 +11,7 @@ import { LinkedSoundError, NoActiveSongError, NothingToRedoError, NothingToUndoE
 import type { Activity } from "@aibleton/protocol";
 import { FakeSplice } from "./helpers/fakes.ts";
 import { FakeSongwriting, seedLibrary, songServiceHarness } from "./helpers/song-service.ts";
-import { fixtureBan } from "./helpers/song.ts";
+import { fixtureBan, fixtureTemplate } from "./helpers/song.ts";
 
 /** Lets anything already scheduled run before we assert on it. */
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -134,6 +134,81 @@ describe("SongService.compose based on a linked sound", () => {
     const h2 = await ready({ splice: down });
     await expect(h2.service.compose({ text: "a song on this", basedOn: LINK, signal: never })).rejects.toThrow("HTTP 503");
     expect(h2.briefer.calls).toHaveLength(0);
+  });
+});
+
+describe("SongService.compose built on the linked songstarter (fixture Splice)", () => {
+  /** The Origin Sound link that started all this; the fixture stub answers it from `linked.json`. */
+  const ORIGIN = "https://splice.com/sounds/sample/c25391e1492d01ef0889bca60f342b7dd69b18512c1dd24a6c5b8522fe54f58c/origin-sound-rnb-soul-rnb-neo-soul-sample";
+  const UUID = "59f4bc17-1008-42f3-805d-85db907c2e01";
+  const anchorPart = "full-mix-songstarter";
+
+  test("the song is built on the sound: its own part, its tempo and key, picked on it after the search", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mate-anchor-"));
+    const h = await ready({ dir });
+    const { song } = await h.service.compose({ text: `I want a song based on ${ORIGIN}`, basedOn: ORIGIN, signal: never });
+
+    expect(song.request.anchor).toMatchObject({ uuid: UUID, bpm: 133, bars: 8, genres: ["soul", "rnb", "neo soul"] });
+    expect(song.brief.anchor).toEqual({ partId: anchorPart });
+    expect(song.band.parts[0]).toMatchObject({ id: anchorPart, role: "full mix" });
+    expect([song.plan.bpm, song.plan.key]).toEqual([133, { root: "C#", mode: "minor" }]);
+    const mine = song.plan.slots.filter((s) => s.partId === anchorPart);
+    expect(mine.length).toBeGreaterThan(0);
+    for (const slot of mine) {
+      expect(slot.pickedUuid).toBe(UUID);
+      expect(slot.candidates[0]!.uuid).toBe(UUID);
+    }
+    // It plays the whole of a form with no breakdown.
+    expect(song.plan.placements.filter((p) => p.partId === anchorPart)).toHaveLength(song.plan.timeline.length);
+
+    // The opening line carries the anchor: the log is the truth, and a replay rebuilds it.
+    const log = await h.songs.log(song.id);
+    expect(log[0]!.event.type).toBe("song.composed");
+    expect(log[0]!.event.type === "song.composed" && log[0]!.event.song.request.anchor?.uuid).toBe(UUID);
+    expect(foldSongLog(log).song).toEqual(song);
+    const reopened = songServiceHarness({ dir });
+    expect(await reopened.songs.get(song.id)).toEqual(song);
+  });
+
+  test("no saved band plays the sound's genre, so one is staffed before the brief, which is asked once", async () => {
+    const h = await ready();
+    await h.service.compose({ text: "a song on this", basedOn: ORIGIN, signal: never });
+    expect(h.briefer.calls).toHaveLength(1);
+    expect(h.briefer.calls[0]!.anchor).toEqual({ sound: expect.objectContaining({ uuid: UUID }), partId: anchorPart });
+    expect(h.briefer.calls[0]!.band.metadata.genre).toBe("soul");
+    const trail = h.store.getTranscript().filter((t) => t.kind === "step").map((t) => t.text);
+    expect(trail.indexOf("no saved band plays soul, the linked sound's genre")).toBeLessThan(trail.indexOf("asking the model what this song should be…"));
+    expect(trail).toContain("gave the linked sound a part of its own: songstarter");
+    const built = h.store.getTranscript().find((t) => t.text === "built the song on the linked sound");
+    expect(built?.fields).toContainEqual({ label: "tempo", value: "133 bpm, taken from the sound" });
+    expect(built?.fields).toContainEqual({ label: "key", value: "C# minor, taken from the sound" });
+  });
+
+  test("an empty band library is no obstacle, and costs no default band on top", async () => {
+    const h = songServiceHarness();
+    await h.templates.save(fixtureTemplate());
+    const { song } = await h.service.compose({ text: "a song on this", basedOn: ORIGIN, signal: never });
+    expect(song.band.metadata.genre).toBe("soul");
+    expect((await h.bands.list()).every((b) => b.metadata.genre === "soul")).toBe(true);
+  });
+
+  test("undoing every edit keeps the pin, and a re-search does not lose it", async () => {
+    const h = await ready();
+    const { song } = await h.service.compose({ text: "a song on this", basedOn: ORIGIN, signal: never });
+    const rested = await h.service.setPlacement(song, anchorPart, 0, false);
+    const back = (await h.service.undo(rested)).song;
+    expect(back).toEqual(song);
+    const { song: searched } = await h.service.resolve(back, never);
+    expect(searched.plan.slots.filter((s) => s.partId === anchorPart).every((s) => s.pickedUuid === UUID && s.candidates[0]!.uuid === UUID)).toBe(true);
+  });
+
+  test("a one-shot link is refused before any model call", async () => {
+    const splice = new FakeSplice();
+    splice.linked.set(ORIGIN, { uuid: UUID, fileName: "kick.wav", bpm: null, key: null, durationSec: 0.4, type: "oneshot", pack: "P", tags: ["kick"], url: ORIGIN });
+    const h = await ready({ splice });
+    await expect(h.service.compose({ text: "on this", basedOn: ORIGIN, signal: never })).rejects.toThrow("kick.wav is a one-shot, and a song can only be built on a loop");
+    expect(h.briefer.calls).toHaveLength(0);
+    expect(h.store.getSong()).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ import {
   type BandPart,
   type ComposeStage,
   type Song,
+  type SongAnchor,
   type SongEvent,
   type SongHistory,
   type SongLogEntry,
@@ -27,6 +28,7 @@ import type { Logger } from "../log.ts";
 import type { AbletonPort } from "../ports/ableton/types.ts";
 import type { Sound, SplicePort } from "../ports/splice/types.ts";
 import type { Briefer } from "./briefer/index.ts";
+import { AnchorNotALoopError, toAnchor } from "./anchor.ts";
 import { arrangeSong, describeStep, underDir, type ArrangeOutcome } from "./arrange.ts";
 import { composeSong } from "./compose.ts";
 import { downloadPicks, type DownloadOutcome } from "./download.ts";
@@ -289,13 +291,15 @@ export class SongService {
         // a single model call. `composeSong` takes it as the song's anchor.
         const anchor = opts.basedOn === undefined ? undefined : await this.lookUpAnchor(opts.basedOn, narrate);
         if (templates.length === 0) templates = [await this.seedTemplate(seed, narrate)];
-        if (bands.length === 0) bands = [await this.seedBand(seed, opts.signal, narrate)];
+        // A sound with genre tags staffs its own genre in `composeSong`; seeding another first would only cost a recipe.
+        if (bands.length === 0 && !(anchor && anchor.genres.length > 0)) bands = [await this.seedBand(seed, opts.signal, narrate)];
 
         const composed = await composeSong({
           onProgress: narrate,
           text: opts.text,
           seed,
           ...(opts.name !== undefined ? { name: opts.name } : {}),
+          ...(anchor ? { anchor } : {}),
           templates,
           bands,
           briefer: this.deps.briefer,
@@ -332,8 +336,11 @@ export class SongService {
     );
   }
 
-  /** The sound a compose is built on, narrated so the trail shows what the link turned out to be. */
-  private async lookUpAnchor(ref: string, narrate: (stage: ComposeStage, message: string, fields?: TranscriptField[]) => void): Promise<Sound> {
+  /**
+   * The sound a compose is built on, narrated so the trail shows what the link turned out to be.
+   * @throws LinkedSoundError when the link names nothing, Splice cannot be asked, or it is a one-shot.
+   */
+  private async lookUpAnchor(ref: string, narrate: (stage: ComposeStage, message: string, fields?: TranscriptField[]) => void): Promise<SongAnchor> {
     let sound: Sound | null;
     try {
       sound = await this.deps.splice.lookupSound(ref);
@@ -347,7 +354,12 @@ export class SongService {
       { label: "from", value: sound.packTitle ? `${sound.pack} — ${sound.packTitle}` : sound.pack || "unknown pack" },
       ...(sound.tags.length ? [{ label: "tags", value: sound.tags.join(", ") }] : []),
     ]);
-    return sound;
+    try {
+      return toAnchor(sound);
+    } catch (err) {
+      if (err instanceof AnchorNotALoopError) throw new LinkedSoundError(ref, err.message);
+      throw err;
+    }
   }
 
   /**

@@ -1,6 +1,7 @@
-import { KEY_ROOTS, SongBriefSchema, bandGenre, genreKey } from "@aibleton/protocol";
+import { FULL_MIX_ROLE, KEY_ROOTS, SongBriefSchema, bandGenre, genreKey } from "@aibleton/protocol";
 import type { BpmRange, KeyMode, LoopBars, SongBrief } from "@aibleton/protocol";
 import { mulberry32 } from "@aibleton/protocol";
+import { anchorBpm } from "../anchor.ts";
 import { bpmHint, genreKeysIn, tokenize } from "../pick.ts";
 import type { BriefInput, Briefer } from "./types.ts";
 
@@ -31,6 +32,7 @@ const ROLE_LOOP_BARS: Record<string, LoopBars> = {
   vocals: 2,
   horns: 2,
   fx: 2,
+  [FULL_MIX_ROLE]: 8,
 };
 
 /** Descriptor words worth echoing from the request. */
@@ -73,17 +75,21 @@ export function defaultBrief(input: BriefInput): SongBrief {
   // A named genre wins over the band's tag, the way a real brief follows the request.
   const genre = [...genreKeysIn(tokens)].find((key) => key in GENRE_DEFAULTS) ?? bandGenre(input.band) ?? null;
   const defaults = (genre && GENRE_DEFAULTS[genreKey(genre)]) || FALLBACK;
-  const hinted = bpmHint(tokens);
+  // A linked sound's tempo and key are the song's, the way a real brief is told to match them.
+  const sound = input.anchor?.sound;
+  const hinted = (sound ? anchorBpm(sound) : null) ?? bpmHint(tokens);
   const bpm: BpmRange = hinted !== null ? { min: Math.max(40, hinted - 8), max: Math.min(220, hinted + 8), target: hinted } : defaults.bpm;
   const rng = mulberry32(hash(`${input.template.id}|${input.band.id}|${input.text}`));
-  const root = KEY_ROOTS[Math.floor(rng() * KEY_ROOTS.length)]!;
+  const drawn = KEY_ROOTS[Math.floor(rng() * KEY_ROOTS.length)]!;
+  const root = sound?.key?.root ?? drawn;
+  const mode = sound?.key?.mode ?? defaults.mode;
   const descriptors = MOOD_WORDS.filter((w) => tokens.includes(w));
 
   return SongBriefSchema.parse({
-    summary: `${descriptors[0] ?? defaults.genres[0]} ${genre ?? "groove"} in ${root} ${defaults.mode} around ${bpm.target} bpm`,
+    summary: `${descriptors[0] ?? defaults.genres[0]} ${genre ?? "groove"} in ${root} ${mode} around ${bpm.target} bpm`,
     genres: defaults.genres,
     descriptors,
-    key: { root, mode: defaults.mode },
+    key: { root, mode },
     bpm,
     timeSignature: { numerator: 4, denominator: 4 },
     swing: null,

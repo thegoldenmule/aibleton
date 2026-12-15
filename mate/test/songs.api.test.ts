@@ -222,6 +222,21 @@ describe("POST /songs/compose", () => {
     expect(h.events.ofType("song.changed")).toEqual([]);
   });
 
+  test("basedOn builds the song on the linked sound; a link that names none is a 422 and composes nothing", async () => {
+    const h = await build();
+    const origin = "https://splice.com/sounds/sample/c25391e1492d01ef0889bca60f342b7dd69b18512c1dd24a6c5b8522fe54f58c/origin";
+    const res = await post(h.app, "/songs/compose", { text: "on this", basedOn: origin });
+    expect(res.status).toBe(200);
+    const { song } = SongResponseSchema.parse(await res.json());
+    expect(song.request.anchor?.uuid).toBe("59f4bc17-1008-42f3-805d-85db907c2e01");
+    expect(song.plan.bpm).toBe(133);
+
+    const dead = await post(h.app, "/songs/compose", { text: "on this", basedOn: `https://splice.com/sounds/sample/${"0".repeat(64)}` });
+    expect(dead.status).toBe(422);
+    expect(((await dead.json()) as { error: string }).error).toContain("names no sample");
+    expect(h.store.getSong()?.id).toBe(song.id);
+  });
+
   test("bad bodies are 400s", async () => {
     const h = await build();
     expect((await post(h.app, "/songs/compose", { text: "" })).status).toBe(400);
