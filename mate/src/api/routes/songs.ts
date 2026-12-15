@@ -132,7 +132,7 @@ export function songRoutes(deps: SongRouteDeps): Hono {
     if ("error" in loaded) return loaded.error;
     try {
       const result = await deps.songs.resolve(loaded.song, new AbortController().signal);
-      const body: ResolveSongResponse = { song: result.song, failedSlotIds: result.failedSlotIds };
+      const body: ResolveSongResponse = { song: result.song, failedSlotIds: result.failedSlotIds, refusedSlotIds: result.refusedSlotIds, rateLimited: result.rateLimited };
       return c.json(body);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -205,7 +205,7 @@ export function songRoutes(deps: SongRouteDeps): Hono {
     if (!parsed.success) return c.json({ error: "body must be { role, name?, brief?, occurrences? }", issues: parsed.error.issues }, 400);
     try {
       const out = await deps.songs.addPart(loaded.song, parsed.data, new AbortController().signal);
-      const body: AddPartResponse = { song: out.song, partId: out.part.id, failedSlotIds: out.failedSlotIds };
+      const body: AddPartResponse = { song: out.song, partId: out.part.id, failedSlotIds: out.failedSlotIds, refusedSlotIds: out.refusedSlotIds, rateLimited: out.rateLimited };
       return c.json(body);
     } catch (err) {
       if (err instanceof InvalidPartError) return c.json({ error: err.message }, 400);

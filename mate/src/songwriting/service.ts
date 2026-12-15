@@ -130,19 +130,43 @@ export interface ComposeOutcome {
   song: Song;
   /** Why the free Splice search that follows a compose did not run. The song is saved and active either way. */
   resolveError?: string;
+  /** Slots the search after the compose could not fill because Splice refused it (see `ResolveOutcome`). */
+  refusedSlotIds?: string[];
+  rateLimited?: boolean;
 }
 
-export interface ResolveOutcome {
-  song: Song;
+/** How a Splice search went, slot by slot. */
+export interface SearchOutcome {
+  /** Slots whose every search failed or found nothing; their old candidates are kept. */
   failedSlotIds: string[];
+  /** Of those, the ones Splice refused to search — search again, not with other words. */
+  refusedSlotIds: string[];
+  /** True when a refusal was Splice's per-minute limit, so the answer is "in a minute". */
+  rateLimited: boolean;
 }
 
-export interface AddPartOutcome {
+export interface ResolveOutcome extends SearchOutcome {
   song: Song;
-  /** The part as it went in, with the id the tools take from here on. */
+}
+
+export interface AddPartOutcome extends SearchOutcome {
+  song: Song;
+  /** The part as it went in, with the id the tools take from here on. Its outcome counts its own slots only: the rest of the song was not searched. */
   part: BandPart;
-  /** Of the new part's slots only: the rest of the song was not searched. */
-  failedSlotIds: string[];
+}
+
+/**
+ * What to tell the drummer about slots Splice refused to search, or null when it refused none:
+ * the per-minute limit means "in a minute", anything else just "again". Shared by the transcript
+ * line the service writes and the brain's action answer, so both say the same.
+ */
+export function refusedSentence(outcome: Pick<SearchOutcome, "refusedSlotIds" | "rateLimited">): string | null {
+  const n = outcome.refusedSlotIds.length;
+  if (n === 0) return null;
+  const slots = `${n} slot${n === 1 ? "" : "s"}`;
+  return outcome.rateLimited
+    ? `Splice rate-limited the search for ${slots}; ask me to search again in a minute`
+    : `Splice refused the search for ${slots}; ask me to search again`;
 }
 
 export interface SongServiceDeps {
@@ -341,7 +365,10 @@ export class SongService {
         const searching: ActivityUpdate = (message, extra) =>
           update(message, { ...extra, fraction: COMPOSE_FRACTION.done + (1 - COMPOSE_FRACTION.done) * (extra?.fraction ?? 0) });
         try {
-          return { song: (await this.queue(song, (fresh) => this.searchSlots(fresh, opts.signal, searching, undefined, step))).song };
+          const searched = await this.queue(song, (fresh) => this.searchSlots(fresh, opts.signal, searching, undefined, step));
+          return searched.refusedSlotIds.length > 0
+            ? { song: searched.song, refusedSlotIds: searched.refusedSlotIds, rateLimited: searched.rateLimited }
+            : { song: searched.song };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           this.deps.log.warn(`searching Splice after composing ${song.id} failed: ${message}`);
@@ -490,7 +517,25 @@ export class SongService {
         await this.commit(fresh.id, [{ type: "slot.resolved", slotId: slot.id, candidates: slot.candidates, pickedUuid: slot.pickedUuid, step }]);
       },
     });
-    return { song: (await this.deps.songs.get(fresh.id)) ?? fresh, failedSlotIds: result.failedSlotIds };
+    // A refused search is not "found nothing": the drummer can fix it by asking again, so say so
+    // in the conversation, whichever of compose, resolve or add-part ran the search.
+    const refused = refusedSentence(result);
+    if (refused) {
+      this.deps.log.warn(`${fresh.id}: ${refused}`);
+      this.deps.store.appendTranscript({
+        role: "mate",
+        kind: "step",
+        text: refused,
+        at: this.deps.now(),
+        fields: [{ label: "slots", value: result.refusedSlotIds.join(", ") }],
+      });
+    }
+    return {
+      song: (await this.deps.songs.get(fresh.id)) ?? fresh,
+      failedSlotIds: result.failedSlotIds,
+      refusedSlotIds: result.refusedSlotIds,
+      rateLimited: result.rateLimited,
+    };
   }
 
   /**
@@ -524,6 +569,26 @@ export class SongService {
   }
 
   /**
+   * `slot.resolved` lines that take a banned anchor off the slots an edit just made (`before` →
+   * `after`): its candidates without the anchor, and no pick when the anchor was it. Nothing when
+   * the song has no anchor, the edit made no slot, or the anchor's pack is not banned.
+   */
+  private unpinBannedAnchor(before: Song, after: Song, step: string): SongEvent[] {
+    const anchor = after.request.anchor;
+    if (!anchor || !isBannedPack(anchor.pack, this.deps.bans.all())) return [];
+    const existed = new Set(before.plan.slots.map((s) => s.id));
+    return after.plan.slots
+      .filter((slot) => !existed.has(slot.id) && slot.candidates.some((c) => c.uuid === anchor.uuid))
+      .map((slot) => ({
+        type: "slot.resolved" as const,
+        slotId: slot.id,
+        candidates: slot.candidates.filter((c) => c.uuid !== anchor.uuid),
+        pickedUuid: slot.pickedUuid === anchor.uuid ? null : slot.pickedUuid,
+        step,
+      }));
+  }
+
+  /**
    * Drop a part from the song: its track, its slots and placements. The last part cannot go.
    * @throws PartNotFoundError, LastPartError
    */
@@ -554,36 +619,16 @@ export class SongService {
         const saved = await this.commit(fresh.id, [{ type: "part.added", part, occurrences, step }]);
         return { song: saved, part, slotIds: saved.plan.slots.filter((s) => s.partId === part.id).map((s) => s.id) };
       });
-      if (added.slotIds.length === 0) return { song: added.song, part: added.part, failedSlotIds: [] };
+      if (added.slotIds.length === 0) return { song: added.song, part: added.part, failedSlotIds: [], refusedSlotIds: [], rateLimited: false };
       const n = added.slotIds.length;
       const searched = await this.withActivity(activity("resolve", `searching Splice for ${n} slot${n === 1 ? "" : "s"}`, 0), (update) =>
         this.searchSlots(added.song, signal, update, added.slotIds, step),
       );
-      return { song: searched.song, part: added.part, failedSlotIds: searched.failedSlotIds };
+      return { song: searched.song, part: added.part, failedSlotIds: searched.failedSlotIds, refusedSlotIds: searched.refusedSlotIds, rateLimited: searched.rateLimited };
     });
   }
 
   // ---- Live ---------------------------------------------------------------
-
-  /**
-   * `slot.resolved` lines that take a banned anchor off the slots an edit just made (`before` →
-   * `after`): its candidates without the anchor, and no pick when the anchor was it. Nothing when
-   * the song has no anchor, the edit made no slot, or the anchor's pack is not banned.
-   */
-  private unpinBannedAnchor(before: Song, after: Song, step: string): SongEvent[] {
-    const anchor = after.request.anchor;
-    if (!anchor || !isBannedPack(anchor.pack, this.deps.bans.all())) return [];
-    const existed = new Set(before.plan.slots.map((s) => s.id));
-    return after.plan.slots
-      .filter((slot) => !existed.has(slot.id) && slot.candidates.some((c) => c.uuid === anchor.uuid))
-      .map((slot) => ({
-        type: "slot.resolved" as const,
-        slotId: slot.id,
-        candidates: slot.candidates.filter((c) => c.uuid !== anchor.uuid),
-        pickedUuid: slot.pickedUuid === anchor.uuid ? null : slot.pickedUuid,
-        step,
-      }));
-  }
 
   /**
    * Puts whatever the song has on disk into the Live set: creates its tracks

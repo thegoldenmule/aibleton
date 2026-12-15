@@ -11,7 +11,7 @@ import type { SplicePort } from "../ports/splice/types.ts";
 import { generateTemplate, staffBand } from "../songwriting/library.ts";
 import { ScriptedTemplateWriter } from "../songwriting/template-writer/scripted.ts";
 import type { TemplateWriter } from "../songwriting/template-writer/types.ts";
-import { LinkedSoundError, NothingToRedoError, NothingToUndoError, type SongService } from "../songwriting/service.ts";
+import { LinkedSoundError, NothingToRedoError, NothingToUndoError, refusedSentence, type SongService } from "../songwriting/service.ts";
 import type { Action, ActionResult, Brain } from "./brain/types.ts";
 import type { Effect } from "./machine.ts";
 
@@ -282,7 +282,10 @@ export class EffectRunner {
         const songs = this.songs();
         const out = await songs.resolve(songs.requireActive(), signal, requestId);
         const found = out.song.plan.slots.filter((s) => s.candidates.length > 0).length;
-        return `${found}/${out.song.plan.slots.length} slots have sounds${out.failedSlotIds.length ? `, ${out.failedSlotIds.length} found nothing` : ""}`;
+        // Refused slots are not "found nothing": other words would not help, asking again would.
+        const empty = out.failedSlotIds.length - out.refusedSlotIds.length;
+        const refused = refusedSentence(out);
+        return `${found}/${out.song.plan.slots.length} slots have sounds${empty > 0 ? `, ${empty} found nothing` : ""}${refused ? `; ${refused}` : ""}`;
       }
       case "pickSlot": {
         const songs = this.songs();

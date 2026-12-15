@@ -217,11 +217,28 @@ export type AddPartRequest = z.infer<typeof AddPartRequestSchema>;
  * slots searched, the id the part was given, and which of *its* slots found
  * nothing — the rest of the song was not searched.
  */
-export const AddPartResponseSchema = z.object({ song: SongSchema, partId: z.string().min(1), failedSlotIds: z.array(z.string()) });
+export const AddPartResponseSchema = z.object({
+  song: SongSchema,
+  partId: z.string().min(1),
+  failedSlotIds: z.array(z.string()),
+  /** Of `failedSlotIds`, the slots Splice refused to search (try again) rather than found nothing for (try other words). */
+  refusedSlotIds: z.array(z.string()).default([]),
+  /** True when a refusal was Splice's per-minute limit: wait a minute, then search again. */
+  rateLimited: z.boolean().default(false),
+});
 export type AddPartResponse = z.infer<typeof AddPartResponseSchema>;
 
-/** Response of `POST /songs/:id/resolve`. `failedSlotIds`: slots whose every search failed; their old candidates are kept. */
-export const ResolveSongResponseSchema = z.object({ song: SongSchema, failedSlotIds: z.array(z.string()) });
+/**
+ * Response of `POST /songs/:id/resolve`. `failedSlotIds`: slots whose every search failed; their
+ * old candidates are kept. `refusedSlotIds`: of those, the ones Splice refused rather than found
+ * nothing for, and `rateLimited` when that was its per-minute limit — search again in a minute.
+ */
+export const ResolveSongResponseSchema = z.object({
+  song: SongSchema,
+  failedSlotIds: z.array(z.string()),
+  refusedSlotIds: z.array(z.string()).default([]),
+  rateLimited: z.boolean().default(false),
+});
 export type ResolveSongResponse = z.infer<typeof ResolveSongResponseSchema>;
 
 /** Response of `POST /songs/:id/download`. Partial failure is still a 200: read `failed`. */

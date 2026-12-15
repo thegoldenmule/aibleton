@@ -5,6 +5,8 @@ import { ScriptedBriefer, defaultBrief } from "../src/songwriting/briefer/script
 import { applyFeedback, holdLoop } from "../src/songwriting/feedback.ts";
 import { ScriptedTemplateWriter, genericForm, type TemplateDraft } from "../src/songwriting/template-writer/index.ts";
 import { FixtureSpliceAdapter } from "../src/ports/splice/stub.ts";
+import { SpliceRateLimitedError } from "../src/ports/splice/throttle.ts";
+import { refusedSentence } from "../src/songwriting/service.ts";
 import type { Sound } from "../src/ports/splice/types.ts";
 import { seedLibrary, songServiceHarness } from "./helpers/song-service.ts";
 import { fixtureBan, fixtureBand, fixtureTemplate } from "./helpers/song.ts";
@@ -262,5 +264,40 @@ describe("the linked sound brought back into a section after its pack was banned
     for (const occ of occurrences) song = await h.service.setPlacement(song, partId, occ, false);
     song = await h.service.setPlacement(song, partId, occurrences[0]!, true);
     expect(song.plan.slots.find((s) => s.id === sampleSlotId(partId, label))!.pickedUuid).toBe(anchor.uuid);
+  });
+});
+
+describe("a search Splice refused", () => {
+  test("refusedSentence says wait a minute for the rate limit, and again for anything else", () => {
+    expect(refusedSentence({ refusedSlotIds: [], rateLimited: false })).toBeNull();
+    expect(refusedSentence({ refusedSlotIds: ["a"], rateLimited: true })).toBe("Splice rate-limited the search for 1 slot; ask me to search again in a minute");
+    expect(refusedSentence({ refusedSlotIds: ["a", "b"], rateLimited: false })).toBe("Splice refused the search for 2 slots; ask me to search again");
+  });
+
+  test("compose and resolve carry the refused slots and tell the drummer to search again in a minute", async () => {
+    const splice = new FixtureSpliceAdapter();
+    let limited = false;
+    const search = splice.searchSounds.bind(splice);
+    splice.searchSounds = async (query, opts) => {
+      if (limited) throw new SpliceRateLimitedError("describe_a_sound");
+      return search(query, opts);
+    };
+    const h = songServiceHarness({ splice });
+    await seedLibrary(h);
+    limited = true;
+    const composed = await h.service.compose({ text: "a funk groove", signal: never });
+    expect(composed.rateLimited).toBe(true);
+    expect(composed.refusedSlotIds).toEqual(composed.song.plan.slots.map((s) => s.id));
+    const n = composed.song.plan.slots.length;
+    expect(steps(h)).toContain(`Splice rate-limited the search for ${n} slots; ask me to search again in a minute`);
+
+    const resolved = await h.service.resolve(composed.song, never);
+    expect(resolved.rateLimited).toBe(true);
+    expect(resolved.refusedSlotIds).toHaveLength(n);
+
+    limited = false;
+    const again = await h.service.resolve(composed.song, never);
+    expect(again.refusedSlotIds).toEqual([]);
+    expect(again.rateLimited).toBe(false);
   });
 });
