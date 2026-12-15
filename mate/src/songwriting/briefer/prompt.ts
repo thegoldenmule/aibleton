@@ -1,5 +1,5 @@
 import { KEY_MODES, KEY_ROOTS, LOOP_BARS, MAX_ADDED_PARTS, MAX_BRIEF_GENRES, MAX_BRIEF_HINTS, MAX_BPM, MIN_BPM, parseForm } from "@aibleton/protocol";
-import { FULL_MIX_COMPANIONS } from "../anchor.ts";
+import { FULL_MIX_COMPANIONS, anchorLoopBars } from "../anchor.ts";
 import type { BriefInput } from "./types.ts";
 
 /**
@@ -30,6 +30,7 @@ What you return, as JSON matching the schema you were given:
 
 When the song is built on a linked sound:
 - You are told which part plays it. That sound is the centre of the song: build everything around it. Its tempo and key are the song's (they are fixed after you answer, so match them), keep its part, give that part the sound's own loop length, and have it play in most occurrences — rest it only where a section clearly needs the space.
+- The sound must never be cut off at a section boundary: if you revise the form, every occurrence's bars must be a whole multiple of the sound's loop length. A program rounds any that is not to the nearest multiple after you answer.
 - Choose genres, descriptors and the other parts' sounds so they sit with it. A full-mix loop (a songstarter) already carries groove, bass and harmony: keep at most ${FULL_MIX_COMPANIONS} other parts, the ones that add something it lacks (hand percussion, a vocal or a top line), set keep=false on every other part, and add none beyond that. A program enforces the cap after you answer.
 
 Rules:
@@ -63,6 +64,8 @@ export function renderBriefPrompt(input: BriefInput): string {
     lines.push(`- file ${sound.fileName}, from ${sound.packTitle ? `${JSON.stringify(sound.packTitle)} by ${sound.pack}` : sound.pack || "an unknown pack"}`);
     lines.push(`- ${sound.bpm ?? "unknown"} bpm, ${key}, ${sound.bars ?? "unknown"} bars`);
     if (sound.tags.length) lines.push(`- tags: ${sound.tags.join(", ")}`);
+    const loop = anchorLoopBars(sound);
+    if (loop !== null) lines.push(`- every occurrence of the form must be a whole multiple of ${loop} bars`);
     lines.push("Build the song around this sound.");
   }
   lines.push("");

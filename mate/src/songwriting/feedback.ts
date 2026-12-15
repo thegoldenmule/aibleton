@@ -8,14 +8,30 @@ import { partId } from "@aibleton/protocol";
  * template is dropped, and a band is never emptied. The results are
  * re-validated against the protocol schemas; failing that is a bug here,
  * not bad model output, so it throws.
+ *
+ * `loopBars` is the loop a song built on a sound has to hold whole (`anchorLoopBars`): the form
+ * that comes out — revised or not — has every occurrence snapped to a whole number of it
+ * (`holdLoop`), so a revision like "a6 b6 c4" over an 8-bar songstarter plays "a8 b8 c8" rather
+ * than cutting the sound off in every section. The model is told the rule; this is the guarantee.
  */
-export function applyFeedback(template: Template, band: Band, brief: SongBrief): { template: Template; band: Band } {
-  const revisedTemplate = TemplateSchema.parse(reviseTemplate(template, brief));
+export function applyFeedback(template: Template, band: Band, brief: SongBrief, loopBars: number | null = null): { template: Template; band: Band } {
+  const revisedTemplate = TemplateSchema.parse(reviseTemplate(template, brief, loopBars));
   const revisedBand = BandSchema.parse(reviseBand(band, brief));
   return { template: revisedTemplate, band: revisedBand };
 }
 
-function reviseTemplate(template: Template, brief: SongBrief): Template {
+/**
+ * The form with every occurrence a whole number of `loopBars` loops: rounded to the nearest
+ * multiple, never below one loop. A form that already holds the loop comes back unchanged
+ * (canonical spelling aside). Null `loopBars` holds nothing.
+ */
+export function holdLoop(form: string, loopBars: number | null): string {
+  const entries = parseForm(form);
+  if (loopBars === null || entries.every((e) => e.bars % loopBars === 0)) return form;
+  return stringifyForm(entries.map((e) => ({ ...e, bars: Math.max(loopBars, Math.round(e.bars / loopBars) * loopBars) })));
+}
+
+function reviseTemplate(template: Template, brief: SongBrief, loopBars: number | null): Template {
   const sections: Record<string, Section> = {};
   for (const [label, section] of Object.entries(template.sections)) sections[label] = { ...section };
 
@@ -26,7 +42,7 @@ function reviseTemplate(template: Template, brief: SongBrief): Template {
     if (note.intensity !== null) section.intensity = note.intensity;
   }
 
-  const form = acceptableForm(brief.templateFeedback.form, Object.keys(sections)) ?? template.form;
+  const form = holdLoop(acceptableForm(brief.templateFeedback.form, Object.keys(sections)) ?? template.form, loopBars);
   return { ...template, form, sections };
 }
 

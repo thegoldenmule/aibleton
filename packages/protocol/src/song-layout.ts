@@ -9,12 +9,14 @@ import type { Template } from "./templates.ts";
 export const DEFAULT_LOOP_BARS: LoopBars = 4;
 
 /**
- * The longest allowed loop that divides `bars` evenly without exceeding
- * `preferred`. An 8-bar section with a 4-bar preference loops 4 twice; a
- * 6-bar section with the same preference falls to 2 three times; a 5-bar
- * section can only take 1-bar loops.
+ * The preferred loop when it divides `bars`, else the longest standard loop
+ * that does without exceeding it. An 8-bar section with a 4-bar preference
+ * loops 4 twice; a 6-bar section with the same preference falls to 2 three
+ * times; a 5-bar section can only take 1-bar loops; a 12-bar section with a
+ * 6-bar preference (a linked sound's own length) loops 6 twice.
  */
 export function fitLoop(bars: number, preferred: LoopBars): LoopBars {
+  if (bars % preferred === 0) return preferred;
   let fit: LoopBars = 1;
   for (const candidate of LOOP_BARS) {
     if (candidate > preferred) break;

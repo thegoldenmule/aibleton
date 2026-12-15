@@ -1,4 +1,4 @@
-import { FULL_MIX_ROLE, LOOP_BARS, MAX_BPM, MIN_BPM, SongAnchorSchema, loopBarsAt, partId } from "@aibleton/protocol";
+import { FULL_MIX_ROLE, MAX_BPM, MAX_LOOP_BARS, MIN_BPM, SongAnchorSchema, loopBarsAt, partId } from "@aibleton/protocol";
 import type { Band, BandPart, BpmRange, BriefPart, LoopBars, SongAnchor, SongBrief } from "@aibleton/protocol";
 import type { Sound } from "../ports/splice/types.ts";
 import { ROLE_WORDS } from "./resolve.ts";
@@ -124,12 +124,14 @@ function pinnedRange(range: BpmRange, target: number): BpmRange {
   return { min: Math.min(min, target), max: Math.max(max, target), target };
 }
 
-/** The loop length nearest the anchor's own bars, or null when they are unknown. */
+/**
+ * The anchor's loop length: its own whole bars, as they are — a 6- or 12-bar songstarter loops at
+ * 6 or 12, because snapping it to 4/8/16 would cut it short or overlap its copies. Null when the
+ * bars are unknown or longer than any slot holds (`MAX_LOOP_BARS`), and the song then holds no loop.
+ */
 export function anchorLoopBars(anchor: Pick<SongAnchor, "bars">): LoopBars | null {
-  if (anchor.bars === null) return null;
-  let best: LoopBars = LOOP_BARS[0];
-  for (const n of LOOP_BARS) if (Math.abs(n - anchor.bars) < Math.abs(best - anchor.bars)) best = n;
-  return best;
+  if (anchor.bars === null || anchor.bars < 1 || anchor.bars > MAX_LOOP_BARS) return null;
+  return anchor.bars;
 }
 
 /**

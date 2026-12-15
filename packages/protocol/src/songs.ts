@@ -45,9 +45,19 @@ export const TimeSignatureSchema = z.object({
 });
 export type TimeSignature = z.infer<typeof TimeSignatureSchema>;
 
-/** Loop lengths a sample slot may ask Splice for, in bars. */
+/**
+ * The standard loop lengths, in bars: what the model is offered and what a section falls back to
+ * when a part's loop does not divide it.
+ */
 export const LOOP_BARS = [1, 2, 4, 8, 16] as const;
-export const LoopBarsSchema = z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8), z.literal(16)]);
+/** The longest loop a slot may hold, in bars: the longest section a written form has. */
+export const MAX_LOOP_BARS = 32;
+/**
+ * A loop length a slot may hold: any whole number of bars up to `MAX_LOOP_BARS`. Usually one of
+ * `LOOP_BARS`; a linked sound keeps its own length (a 6- or 12-bar songstarter), because snapping
+ * it to a standard one would cut it or overlap its copies.
+ */
+export const LoopBarsSchema = z.number().int().min(1).max(MAX_LOOP_BARS);
 export type LoopBars = z.infer<typeof LoopBarsSchema>;
 
 export const MAX_BRIEF_GENRES = 5;
