@@ -1,4 +1,4 @@
-import { SongSchema, bandGenre, formTotalBars, genreKey, keyName, layoutSong, parseForm, templateGenre } from "@aibleton/protocol";
+import { GENRE_NAMES, SongSchema, bandGenre, formTotalBars, genreKey, keyName, layoutSong, parseForm, templateGenre } from "@aibleton/protocol";
 import type { Band, BandPart, ComposeStage, Song, SongAnchor, SongBrief, Template, TranscriptField } from "@aibleton/protocol";
 import { newId } from "../core/commands.ts";
 import type { RecipeBook } from "../core/recipes.ts";
@@ -52,13 +52,25 @@ export interface ComposeOptions {
    */
   saveBands: (bands: Band[]) => Promise<Band[]>;
   /**
-   * Fills a form gap: writes a form for a genre no saved template fits, saves it to the template
-   * library and hands it back. The caller makes it single-flight per genre and loop, and falls
-   * back to a laid-out form (saying why) when the model cannot write one.
+   * Fills a form gap: writes a form for a genre (or a loop) no saved template fits, saves it to
+   * the template library and hands it back. The caller makes it single-flight per genre and loop,
+   * and falls back to a laid-out form (saying why, and saving nothing) when the model cannot
+   * write one.
    */
   writeForm: (request: TemplateRequest) => Promise<WrittenForm>;
-  /** The first form in an empty library, when the request gives no genre to write one for. */
-  layForm: () => Promise<Template>;
+  /**
+   * A form to start from in an empty library, when the request gives no genre or loop to write
+   * one for. Handed back **unsaved**: the brief always names a genre, so a form is then written
+   * for it and this one is never used — `saveForm` keeps it only if it is.
+   */
+  layForm: () => Template;
+  /** Saves a laid form the song ended up keeping. */
+  saveForm: (template: Template) => Promise<Template>;
+  /**
+   * The first band in an empty library, when nothing up front names a genre to staff one for.
+   * Called only then, so a request that names its genre never pays for a band in another.
+   */
+  seedBand: () => Promise<Band>;
   now: () => number;
   signal: AbortSignal;
   /**
@@ -68,10 +80,10 @@ export interface ComposeOptions {
   onProgress?: (stage: ComposeStage, message: string, fields?: TranscriptField[]) => void;
 }
 
-/** A form `writeForm` saved. */
+/** A form `writeForm` saved — or, when the model could not write one, laid out for this song alone. */
 export interface WrittenForm {
   template: Template;
-  /** Why the model's form could not be had, when this one was laid out instead (and filed under no genre). */
+  /** Why the model's form could not be had, when this one was laid out instead and **not saved**. */
   fallback?: string;
 }
 
@@ -86,11 +98,15 @@ export interface WrittenForm {
  * A song built on a sound knows its genre before any brief (the sound's own
  * genre tags), so that detour runs first and the brief is asked once.
  *
+ * The same holds for a genre the words name outright (`namedGenre`: one the libraries know, or
+ * one of `GENRE_NAMES`): its band is staffed before the brief too.
+ *
  * The form has the same shape of gap, one step earlier. A form fits when it is filed under the
- * song's genre and holds its loop (`templateFits`); when the genre is known before the brief (a
- * linked sound's, or a known genre the words name) and no saved form fits, one is written for it
- * before anything else is picked. When only the brief names the genre, the form is written then,
- * and the one re-brief covers it and a band gap alike.
+ * song's genre and holds its loop (`templateFits`); when the genre or the loop is known before the
+ * brief (a linked sound's, or a genre the words name) and no saved form fits, one is written for
+ * it before anything else is picked. When only the brief names the genre, the form is written
+ * then, and the one re-brief covers it and a band gap alike. Whatever form comes out holds the
+ * linked sound's loop whole (`applyFeedback`'s `holdLoop`), revised by the brief or not.
  * @throws EmptyLibraryError, ModelRefusedError, RecipeUnavailableError, or whatever the briefer throws.
  */
 export async function composeSong(opts: ComposeOptions): Promise<Song> {
@@ -99,15 +115,16 @@ export async function composeSong(opts: ComposeOptions): Promise<Song> {
   const fit: AnchorFit | undefined = anchor ? { anchor, role: anchorRole(anchor) } : undefined;
   const tokens = tokenize(opts.text);
   const need = formNeed(opts, tokens);
-  let { template, written } = await chooseForm(opts, need, progress);
-  // Staffed before the pick, so an empty band library is no obstacle to a song built on a sound.
-  const staffed = anchor !== undefined && anchor.genres.length > 0 && !anchorCovered(opts.bands, anchor);
-  let band = staffed
-    ? pickBand(await rollGenre(opts, anchorGenre(anchor!, opts.recipes), `no saved band plays ${anchorGenre(anchor!, opts.recipes)}, the linked sound's genre`), opts.text, opts.seed, fit)
-    : pickBand(opts.bands, opts.text, opts.seed, fit);
+  let { template, written, laid } = await chooseForm(opts, need, progress);
+  // Staffed before the pick, so an empty band library is no obstacle to a song whose genre is known.
+  const staff = genreToStaff(opts, need);
+  const staffed = staff !== null;
+  let band = staff
+    ? pickBand(await rollGenre(opts, staff.genre, staff.headline), opts.text, opts.seed, fit)
+    : pickBand(opts.bands.length > 0 ? opts.bands : [await opts.seedBand()], opts.text, opts.seed, fit);
   progress("picking", "picked a form and a band to start from", pickedFields(template, band));
 
-  let input = briefInput(opts, template, band, progress);
+  let input = briefInput(opts, template, band, progress, true);
   progress("briefing", "asking the model what this song should be…", askFields(template, input.band));
   let { brief, dropped } = pinned(await opts.briefer.brief(input, opts.signal), input);
   progress("briefing", "the model's brief", briefFields(brief));
@@ -119,17 +136,20 @@ export async function composeSong(opts: ComposeOptions): Promise<Song> {
     if (formGap) {
       template = await writeFormStep(opts, { genre, bpm: need.bpm ?? brief.bpm.target, loopBars: need.loopBars, text: opts.text }, progress);
       written = true;
+      laid = false;
     }
     if (bandGap) band = pickBand(await rollGenre(opts, genre, `no saved band plays ${genre}`), opts.text, opts.seed, fit);
     // The first brief's feedback keyed on the old form and band; brief again so nothing is lost.
-    input = briefInput(opts, template, band, progress);
+    // Who plays the linked sound is said again only when the band, and so maybe the part, changed.
+    input = briefInput(opts, template, band, progress, bandGap);
     progress("rebriefing", `briefing again with “${template.name}” and “${band.name}”…`, askFields(template, input.band));
     ({ brief, dropped } = pinned(await opts.briefer.brief(input, opts.signal), input));
     progress("rebriefing", "the model's brief", briefFields(brief));
   }
   if (anchor && input.anchor) progress("briefing", "built the song on the linked sound", anchorFields(anchor, input.band, input.anchor.partId, brief, dropped));
 
-  const revised = applyFeedback(template, input.band, brief);
+  if (laid) template = await opts.saveForm(template);
+  const revised = applyFeedback(template, input.band, brief, need.loopBars);
   const edits = editFields(template, input.band, revised.template, revised.band);
   progress("feedback", edits.length > 0 ? "changed the form and the band as the brief asked" : "the brief left the form and the line-up as picked", edits);
   const plan = layoutSong(revised.template, revised.band, brief, anchor);
@@ -153,13 +173,15 @@ export async function composeSong(opts: ComposeOptions): Promise<Song> {
  * What the briefer is asked with: the band as picked, and — for a song built on a sound — with the
  * part that plays it (minted when the band had none), narrated once per band it is decided for.
  */
-function briefInput(opts: ComposeOptions, template: Template, picked: Band, progress: NonNullable<ComposeOptions["onProgress"]>): BriefInput {
+function briefInput(opts: ComposeOptions, template: Template, picked: Band, progress: NonNullable<ComposeOptions["onProgress"]>, announce: boolean): BriefInput {
   if (!opts.anchor) return { text: opts.text, template, band: picked };
   const { band, part, added } = anchorPart(picked, opts.anchor);
-  progress("picking", added ? `gave the linked sound a part of its own: ${part.name}` : `the linked sound plays as ${part.name}`, [
-    { label: "part", value: `${part.name} (${part.role})${added ? ", first in the line-up" : ""}` },
-    { label: "plays", value: opts.anchor.fileName },
-  ]);
+  if (announce) {
+    progress("picking", added ? `gave the linked sound a part of its own: ${part.name}` : `the linked sound plays as ${part.name}`, [
+      { label: "part", value: `${part.name} (${part.role})${added ? ", first in the line-up" : ""}` },
+      { label: "plays", value: opts.anchor.fileName },
+    ]);
+  }
   return { text: opts.text, template, band, anchor: { sound: opts.anchor, partId: part.id } };
 }
 
@@ -174,7 +196,8 @@ function pinned(brief: SongBrief, input: BriefInput): { brief: SongBrief; droppe
 
 /**
  * What the song needs of its form, before anything is picked: a linked sound's genre, tempo and
- * loop; else a genre the words name outright that the libraries already know; else nothing.
+ * loop; else a genre the words name outright (one the libraries know, or one of `GENRE_NAMES`);
+ * else nothing.
  */
 function formNeed(opts: ComposeOptions, tokens: readonly string[]): FormNeed {
   const { anchor } = opts;
@@ -190,7 +213,11 @@ function formNeed(opts: ComposeOptions, tokens: readonly string[]): FormNeed {
   return named ? { genres: named.keys, genre: named.genre, bpm: null, loopBars: null } : NO_FORM_NEED;
 }
 
-/** Every genre the libraries know by name, keyed: the recipes, the bands' tags and the forms'. */
+/**
+ * Every genre known by name, keyed: the recipes, the bands' tags and the forms' first — so a genre
+ * the drummer already has is filed under its own spelling — then `GENRE_NAMES`, so a genre new to
+ * the library is still recognised before the first brief rather than only by it.
+ */
 function knownGenres(opts: Pick<ComposeOptions, "recipes" | "bands" | "templates">): Map<string, string> {
   const known = new Map<string, string>();
   const add = (genre: string | null | undefined) => {
@@ -199,7 +226,24 @@ function knownGenres(opts: Pick<ComposeOptions, "recipes" | "bands" | "templates
   for (const key of opts.recipes.genres()) add(opts.recipes.get(key)?.genre);
   for (const band of opts.bands) add(bandGenre(band));
   for (const template of opts.templates) add(templateGenre(template));
+  for (const genre of GENRE_NAMES) add(genre);
   return known;
+}
+
+/**
+ * The genre to staff a band for before the brief, and the line that says why: a linked sound's
+ * genre (one a recipe exists for, else its first tag), or a genre the words name, when no saved
+ * band is tagged with it. Null when the genre is unknown up front or a band already plays it.
+ */
+function genreToStaff(opts: ComposeOptions, need: FormNeed): { genre: string; headline: string } | null {
+  const { anchor } = opts;
+  if (anchor) {
+    if (anchor.genres.length === 0 || anchorCovered(opts.bands, anchor)) return null;
+    const genre = anchorGenre(anchor, opts.recipes);
+    return { genre, headline: `no saved band plays ${genre}, the linked sound's genre` };
+  }
+  if (need.genre === null || opts.bands.some((band) => [...bandGenreKeys(band)].some((key) => need.genres.has(key)))) return null;
+  return { genre: need.genre, headline: `no saved band plays ${need.genre}` };
 }
 
 /** The keys the brief's genres answer to, each whole and word by word. */
@@ -211,27 +255,37 @@ function briefGenreKeys(brief: SongBrief): Set<string> {
 
 /**
  * The form to start from: the best of the saved ones that fit; a written one when none fits and
- * the genre is known; the first one laid out when the library is empty and there is no genre to
- * write for; else the best of whatever is saved.
+ * the genre or the loop is known (a form that cuts a linked sound's loop is never settled for);
+ * a laid one, unsaved, when the library is empty and there is nothing to write for; else the
+ * best of whatever is saved.
  */
-async function chooseForm(opts: ComposeOptions, need: FormNeed, progress: NonNullable<ComposeOptions["onProgress"]>): Promise<{ template: Template; written: boolean }> {
+async function chooseForm(
+  opts: ComposeOptions,
+  need: FormNeed,
+  progress: NonNullable<ComposeOptions["onProgress"]>,
+): Promise<{ template: Template; written: boolean; laid: boolean }> {
   const fitting = opts.templates.filter((t) => templateFits(t, need));
-  if (fitting.length > 0) return { template: pickTemplate(fitting, opts.text, opts.seed, need), written: false };
-  if (need.genre !== null) {
+  if (fitting.length > 0) return { template: pickTemplate(fitting, opts.text, opts.seed, need), written: false, laid: false };
+  if (need.genre !== null || need.loopBars !== null) {
     const bpm = need.bpm ?? bpmHint(tokenize(opts.text));
-    return { template: await writeFormStep(opts, { genre: need.genre, bpm, loopBars: need.loopBars, text: opts.text }, progress), written: true };
+    return { template: await writeFormStep(opts, { genre: need.genre, bpm, loopBars: need.loopBars, text: opts.text }, progress), written: true, laid: false };
   }
-  if (opts.templates.length === 0) return { template: await opts.layForm(), written: false };
-  return { template: pickTemplate(opts.templates, opts.text, opts.seed, need), written: false };
+  if (opts.templates.length === 0) return { template: opts.layForm(), written: false, laid: true };
+  return { template: pickTemplate(opts.templates, opts.text, opts.seed, need), written: false, laid: false };
 }
 
-/** Write a form for a genre gap, narrated: what it is for, then what came back (or why it was laid out instead). */
+/** Write a form for a genre (or loop) gap, narrated: what it is for, then what came back (or why it was laid out instead). */
 async function writeFormStep(opts: ComposeOptions, request: TemplateRequest, progress: NonNullable<ComposeOptions["onProgress"]>): Promise<Template> {
-  const what = `${request.genre}${request.bpm !== null ? ` at ${request.bpm} bpm` : ""}${request.loopBars !== null ? ` with ${request.loopBars}-bar loops` : ""}`;
-  progress("form", `no saved form fits ${what}; writing one…`, [{ label: "doing", value: `asking the model for a ${request.genre} form` }]);
+  const loop = request.loopBars !== null ? `${request.loopBars}-bar loops` : null;
+  const tempo = request.bpm !== null ? `${request.bpm} bpm` : null;
+  const what = request.genre !== null
+    ? `fits ${request.genre}${tempo ? ` at ${tempo}` : ""}${loop ? ` with ${loop}` : ""}`
+    : `holds ${loop ?? "this song"}${tempo ? ` at ${tempo}` : ""}`;
+  const kind = request.genre !== null ? `a ${request.genre} form` : "a form";
+  progress("form", `no saved form ${what}; writing one…`, [{ label: "doing", value: `asking the model for ${kind}` }]);
   const { template, fallback } = await opts.writeForm(request);
   const entries = parseForm(template.form);
-  progress("form", fallback ? `couldn't write a ${request.genre} form, so laid one out to fit` : `wrote a form for ${request.genre}`, [
+  progress("form", fallback ? `couldn't write ${kind}, so laid one out to fit` : request.genre !== null ? `wrote a form for ${request.genre}` : `wrote a form for ${loop ?? "the song"}`, [
     { label: "form", value: `${template.name} — ${template.form.toUpperCase()}` },
     { label: "length", value: `${entries.length} sections, ${formTotalBars(entries)} bars` },
     ...Object.values(template.sections).map((section) => ({ label: `section ${section.label.toUpperCase()}`, value: section.brief })),

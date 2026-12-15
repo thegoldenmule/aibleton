@@ -44,11 +44,11 @@ export class ScriptedTemplateWriter implements TemplateWriter {
  * the same shape; sections run 8 bars, or one loop when the loop is longer. Exported for tests.
  */
 export function genericForm(request: TemplateRequest): TemplateDraft {
-  const form = generateForm({ seed: seedOf(request.genre), alphabet: 3, count: 7, bars: fitBars(8, request.loopBars) });
-  const g = request.genre.toLowerCase();
+  const form = generateForm({ seed: seedOf(request.genre ?? ""), alphabet: 3, count: 7, bars: fitBars(8, request.loopBars) });
+  const g = request.genre?.toLowerCase();
   const sections = defaultSections(formLabels(parseForm(form)));
   Object.values(sections).forEach((section, i) => {
-    section.brief = `${g} ${section.brief}`;
+    if (g) section.brief = `${g} ${section.brief}`;
     section.intensity = INTENSITY_BY_POSITION[i] ?? 0.6;
   });
   return { name: null, form, sections, bpm: request.bpm };

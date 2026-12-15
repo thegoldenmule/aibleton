@@ -214,7 +214,7 @@ export class SongService {
    */
   private readonly inFlight = new Map<string, Promise<void>>();
   /** Forms being written, by genre key and loop length: one model call per gap, however many composes hit it. */
-  private readonly formsInFlight = new Map<string, Promise<WrittenForm>>();
+  private readonly formsInFlight = new Map<string, FormFlight>();
 
   constructor(private readonly deps: SongServiceDeps) {
     // The undo stack is per song id, and the fold clears it whenever the active id changes — a
@@ -285,7 +285,7 @@ export class SongService {
     return this.withActivity(
       { kind: "compose", request: opts.text, message: "starting a song", fraction: 0.05, ...(opts.requestId ? { requestId: opts.requestId } : {}) },
       async (update) => {
-        let [templates, bands] = await Promise.all([this.deps.templates.list(), this.deps.bands.list()]);
+        const [templates, bands] = await Promise.all([this.deps.templates.list(), this.deps.bands.list()]);
         // The request goes into the conversation before the slow part, so the app shows it while composing.
         if (opts.announce) this.deps.store.appendTranscript({ role: "user", kind: "compose", text: opts.text, at: this.deps.now() });
         // Two audiences: the activity carries the step the session column's bar is on, the
@@ -296,16 +296,9 @@ export class SongService {
           this.deps.store.appendTranscript({ role: "mate", kind: "step", text: message, at: this.deps.now(), fields });
         };
 
-        // A fresh install has nothing to pick from, and "write me a funk tune"
-        // failing on a library the drummer never knew they had to fill is not an
-        // answer. Both seeds run off the compose's own seed, so the same request
-        // twice on two fresh installs lands in the same place, and both are
-        // narrated: a form and a band appearing unasked needs explaining.
         // The sound the song is built on, looked up first so a dead link stops the compose before
         // a single model call. `composeSong` takes it as the song's anchor.
         const anchor = opts.basedOn === undefined ? undefined : await this.lookUpAnchor(opts.basedOn, narrate);
-        // A sound with genre tags staffs its own genre in `composeSong`; seeding another first would only cost a recipe.
-        if (bands.length === 0 && !(anchor && anchor.genres.length > 0)) bands = [await this.seedBand(seed, opts.signal, narrate)];
 
         const composed = await composeSong({
           onProgress: narrate,
@@ -319,7 +312,15 @@ export class SongService {
           recipes: this.deps.recipes,
           saveBands: (bands) => this.deps.bands.saveAll(bands),
           writeForm: (request) => this.writeForm(request, opts.signal),
+          // A fresh install has nothing to pick from, and "write me a funk tune" failing on a
+          // library the drummer never knew they had to fill is not an answer. `composeSong` asks
+          // for these only when nothing up front names a genre (or a loop) to write and staff
+          // for. Both run off the compose's own seed, so the same request twice on two fresh
+          // installs lands in the same place, and both are narrated: a form and a band appearing
+          // unasked needs explaining.
           layForm: () => this.seedTemplate(seed, narrate),
+          saveForm: (template) => this.deps.templates.save(template),
+          seedBand: () => this.seedBand(seed, opts.signal, narrate),
           now: this.deps.now,
           signal: opts.signal,
         });
@@ -378,45 +379,49 @@ export class SongService {
   }
 
   /**
-   * A form for a genre no saved template fits, written and saved once however many composes ask
-   * for the same genre and loop at the same moment (the later ones wait on the first, as
-   * `RecipeBook.ensure` does for recipes). When the model cannot write one — an error or a
-   * refusal, not an abort — a form is laid out to the same constraints instead and saved under
-   * no genre, so this song still gets a form that holds its loop and the next song in the genre
-   * asks the model again rather than settling for a laid one forever.
+   * A form for a genre (or a loop) no saved template fits, written and saved once however many
+   * composes ask for the same genre and loop at the same moment: the later ones wait on the
+   * first, as `RecipeBook.ensure` does for recipes. The write runs on a signal of its own,
+   * aborted only once **every** compose waiting on it has been cancelled, so one drummer's cancel
+   * never fails another compose's form; a waiter whose own signal aborts stops waiting at once.
+   *
+   * When the model cannot write one — an error or a refusal, not an abort — a form is laid out to
+   * the same constraints for this song alone and **not saved**: the song still gets a form that
+   * holds its loop, the library gains no genre-less form per failed write, and the next song in
+   * the genre asks the model again.
    */
   private writeForm(request: TemplateRequest, signal: AbortSignal): Promise<WrittenForm> {
-    const key = `${genreKey(request.genre)}:${request.loopBars ?? "-"}`;
-    let pending = this.formsInFlight.get(key);
-    if (!pending) {
-      pending = this.writeAndSaveForm(request, signal).finally(() => this.formsInFlight.delete(key));
-      this.formsInFlight.set(key, pending);
+    const key = `${request.genre !== null ? genreKey(request.genre) : "-"}:${request.loopBars ?? "-"}`;
+    let flight = this.formsInFlight.get(key);
+    if (!flight) {
+      const controller = new AbortController();
+      const promise = this.writeAndSaveForm(request, controller.signal).finally(() => this.formsInFlight.delete(key));
+      flight = { promise, controller, waiters: 0 };
+      this.formsInFlight.set(key, flight);
     }
-    return pending;
+    return waitOnFlight(flight, signal);
   }
 
   private async writeAndSaveForm(request: TemplateRequest, signal: AbortSignal): Promise<WrittenForm> {
-    let template: Template;
-    let fallback: string | undefined;
     try {
-      template = await writeTemplate(request, { writer: this.deps.templateWriter, now: this.deps.now, signal });
+      const written = await writeTemplate(request, { writer: this.deps.templateWriter, now: this.deps.now, signal });
+      return { template: await this.deps.templates.save(written) };
     } catch (err) {
       if (signal.aborted) throw err;
-      fallback = err instanceof Error ? err.message : String(err);
-      this.deps.log.warn(`writing a ${request.genre} form failed, laying one out instead: ${fallback}`);
+      const fallback = err instanceof Error ? err.message : String(err);
+      this.deps.log.warn(`writing ${request.genre !== null ? `a ${request.genre}` : "a"} form failed, laying one out for this song instead: ${fallback}`);
       const { metadata: _filed, ...laid } = await writeTemplate(request, { writer: new ScriptedTemplateWriter(), now: this.deps.now, signal });
-      template = laid;
+      return { template: laid, fallback };
     }
-    const saved = await this.deps.templates.save(template);
-    return fallback === undefined ? { template: saved } : { template: saved, fallback };
   }
 
   /**
-   * The first form in an empty library. Free and instant — no model is in the
-   * loop — so it is laid out rather than refused.
+   * A form to start from in an empty library, laid out (free and instant — no model is in the
+   * loop) and handed back unsaved: `composeSong` saves it only if the song keeps it, and the
+   * brief naming a genre is what replaces it with a written one.
    */
-  private async seedTemplate(seed: number, narrate: (stage: ComposeStage, message: string, fields?: TranscriptField[]) => void): Promise<Template> {
-    const template = await this.deps.templates.save(layTemplate({ seed }, { now: this.deps.now }));
+  private seedTemplate(seed: number, narrate: (stage: ComposeStage, message: string, fields?: TranscriptField[]) => void): Template {
+    const template = layTemplate({ seed }, { now: this.deps.now });
     narrate("picking", "no saved forms yet, so laid one out to start from", [
       { label: "form", value: `${template.name} — ${template.form.toUpperCase()}` },
     ]);
@@ -502,12 +507,19 @@ export class SongService {
 
   /**
    * Bring a part in for one occurrence, or rest it. A cell already as asked appends nothing.
+   *
+   * Bringing the linked sound's part into a section it had no slot for makes the slot afresh,
+   * opened on the anchor (`buildSlot`) — which the pure edit cannot check against the bans. When
+   * the anchor's pack is banned, the same step carries a `slot.resolved` taking it off the new
+   * slot again, so the slot is empty rather than picked on a banned sound, and a replay of the
+   * two lines lands exactly there. Bans are read now, as every ban check is.
    * @throws PartNotFoundError, OccurrenceNotFoundError
    */
   async setPlacement(song: Song, partId: string, occurrence: number, plays: boolean, requestId?: string): Promise<Song> {
     return this.edit(song, `${plays ? "bringing" : "resting"} ${partId} in ${occurrence + 1}`, requestId, async (fresh) => {
-      setPlacement(fresh, partId, occurrence, plays);
-      return this.commit(fresh.id, [{ type: "placement.set", partId, occurrence, plays, step: newId("step") }]);
+      const edited = setPlacement(fresh, partId, occurrence, plays);
+      const step = newId("step");
+      return this.commit(fresh.id, [{ type: "placement.set", partId, occurrence, plays, step }, ...this.unpinBannedAnchor(fresh, edited, step)]);
     });
   }
 
@@ -552,6 +564,26 @@ export class SongService {
   }
 
   // ---- Live ---------------------------------------------------------------
+
+  /**
+   * `slot.resolved` lines that take a banned anchor off the slots an edit just made (`before` →
+   * `after`): its candidates without the anchor, and no pick when the anchor was it. Nothing when
+   * the song has no anchor, the edit made no slot, or the anchor's pack is not banned.
+   */
+  private unpinBannedAnchor(before: Song, after: Song, step: string): SongEvent[] {
+    const anchor = after.request.anchor;
+    if (!anchor || !isBannedPack(anchor.pack, this.deps.bans.all())) return [];
+    const existed = new Set(before.plan.slots.map((s) => s.id));
+    return after.plan.slots
+      .filter((slot) => !existed.has(slot.id) && slot.candidates.some((c) => c.uuid === anchor.uuid))
+      .map((slot) => ({
+        type: "slot.resolved" as const,
+        slotId: slot.id,
+        candidates: slot.candidates.filter((c) => c.uuid !== anchor.uuid),
+        pickedUuid: slot.pickedUuid === anchor.uuid ? null : slot.pickedUuid,
+        step,
+      }));
+  }
 
   /**
    * Puts whatever the song has on disk into the Live set: creates its tracks
@@ -810,4 +842,50 @@ export class SongService {
     });
     return run;
   }
+}
+
+/** A form write in flight, shared by every compose waiting on the same genre and loop. */
+interface FormFlight {
+  promise: Promise<WrittenForm>;
+  /** Aborts the write itself; only when the last waiter has gone. */
+  controller: AbortController;
+  waiters: number;
+}
+
+/**
+ * Wait on a shared form write under one compose's signal: that compose stops waiting the moment
+ * its signal aborts, and the write is abandoned only when no waiter is left.
+ */
+function waitOnFlight(flight: FormFlight, signal: AbortSignal): Promise<WrittenForm> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  flight.waiters += 1;
+  return new Promise<WrittenForm>((resolve, reject) => {
+    let left = false;
+    const leave = () => {
+      if (left) return;
+      left = true;
+      signal.removeEventListener("abort", onAbort);
+      flight.waiters -= 1;
+    };
+    const onAbort = () => {
+      leave();
+      if (flight.waiters === 0) flight.controller.abort(abortReason(signal));
+      reject(abortReason(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    flight.promise.then(
+      (value) => {
+        leave();
+        resolve(value);
+      },
+      (err: unknown) => {
+        leave();
+        reject(err);
+      },
+    );
+  });
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new Error("aborted");
 }

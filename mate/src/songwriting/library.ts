@@ -193,20 +193,21 @@ export interface WriteTemplateDeps {
 
 /**
  * Write a form for a genre: the writer decides its shape and section briefs (every occurrence
- * holding `request.loopBars` whole), this mints the id, names it when the writer did not, files it
- * under the genre and validates it. Slow with the model writer. Unsaved, like `layTemplate`.
+ * holding `request.loopBars` whole), this mints the id, names it when the writer did not (or
+ * `name` asks otherwise), files it under the genre — under none for a form written only to hold a
+ * loop — and validates it. Slow with the model writer. Unsaved, like `layTemplate`.
  * @throws ModelRefusedError, whatever the writer throws, GeneratedInvalidError
  */
-export async function writeTemplate(request: TemplateRequest, deps: WriteTemplateDeps): Promise<Template> {
+export async function writeTemplate(request: TemplateRequest, deps: WriteTemplateDeps, name?: string): Promise<Template> {
   const draft = await deps.writer.write(request, deps.signal);
   const at = deps.now();
   const template: Template = {
     id: newId("tpl"),
-    name: draft.name ?? templateName(at),
+    name: name ?? draft.name ?? templateName(at),
     form: draft.form,
     sections: draft.sections,
     ...(draft.bpm !== null ? { bpm: draft.bpm } : {}),
-    metadata: { genre: request.genre },
+    ...(request.genre !== null ? { metadata: { genre: request.genre } } : {}),
     createdAt: at,
   };
   const checked = TemplateSchema.safeParse(template);

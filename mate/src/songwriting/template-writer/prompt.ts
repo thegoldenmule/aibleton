@@ -18,7 +18,7 @@ Rules:
 
 /** Render the user turn: the genre, the constraints and the drummer's words, plainly. */
 export function renderTemplatePrompt(request: TemplateRequest): string {
-  const lines = [`Genre: ${JSON.stringify(request.genre)}`];
+  const lines = [request.genre !== null ? `Genre: ${JSON.stringify(request.genre)}` : "Genre: none named. Write a general-purpose groove form that fits what the drummer asked for."];
   lines.push(request.bpm !== null ? `Tempo: ${request.bpm} bpm` : "Tempo: choose what this genre is usually played at.");
   if (request.loopBars !== null) {
     lines.push(`Every section must hold a ${request.loopBars}-bar loop whole: each occurrence is a multiple of ${request.loopBars} bars.`);

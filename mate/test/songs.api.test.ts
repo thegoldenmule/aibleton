@@ -177,12 +177,12 @@ describe("POST /songs/compose", () => {
     expect(res.status).toBe(200);
     const { song } = SongResponseSchema.parse(await res.json());
 
-    // Seeded through the libraries, so the next compose finds them saved. The laid-out form is
-    // filed under no genre, so once the brief said funk a funk form was written as well, and the
-    // song is built on that one.
+    // Seeded through the libraries, so the next compose finds them saved. The laid-out form only
+    // started the first brief: once the brief said funk a funk form was written, the song is
+    // built on that one, and the laid one — never used — was never saved.
     const templates = await h.templates.list();
     const bands = await h.bands.list();
-    expect(templates).toHaveLength(2);
+    expect(templates).toHaveLength(1);
     const written = templates.find((t) => t.metadata?.genre === "funk")!;
     expect(written.id).toBe(song.templateId);
     // Carries the compose's own seed, which tells it apart from any band the
@@ -195,10 +195,9 @@ describe("POST /songs/compose", () => {
 
     // And the drummer is told why a form and a band turned up unasked.
     const trail = h.store.getTranscript().filter((t) => t.kind === "step").map((t) => t.text);
-    // The band is seeded by the service before the compose; the form inside it, once it is clear
-    // the request names no genre a form could be written for.
-    expect(trail[0]).toBe("no saved bands yet, so staffed one to start from");
-    expect(trail[1]).toBe("no saved forms yet, so laid one out to start from");
+    // "funky" names no genre outright, so neither seed can be skipped: the form is laid first,
+    // then the band staffed, both inside the compose.
+    expect(trail.slice(0, 2)).toEqual(["no saved forms yet, so laid one out to start from", "no saved bands yet, so staffed one to start from"]);
     expect(trail).toContain("wrote a form for funk");
     expect(h.store.getSong()?.id).toBe(song.id);
   });
@@ -291,10 +290,11 @@ describe("POST /songs/compose for a genre with no band", () => {
   /** The scripted briefer cannot know "gospel" is a genre; a real brief would say so, so this one is told to. */
   const gospelBriefer = () => new ScriptedBriefer((input) => ({ ...defaultBrief(input), genres: ["gospel", "soul"] }));
 
-  test("writes a recipe, rolls and saves a few bands, picks one and briefs again", async () => {
+  test("a genre only the brief names: writes a recipe, rolls and saves a few bands, picks one and briefs again", async () => {
     const h = await build({ briefer: gospelBriefer() });
     const briefer = h.briefer;
-    const res = await post(h.app, "/songs/compose", { text: "a high energy gospel song", seed: 100 });
+    // "church" names no genre, so the brief is the first to say gospel.
+    const res = await post(h.app, "/songs/compose", { text: "a high energy church song", seed: 100 });
     expect(res.status).toBe(200);
     const { song } = SongResponseSchema.parse(await res.json());
 
@@ -321,11 +321,28 @@ describe("POST /songs/compose for a genre with no band", () => {
 
   test("the second time around the rolled bands are picked directly", async () => {
     const h = await build({ briefer: gospelBriefer() });
-    await post(h.app, "/songs/compose", { text: "a gospel tune", seed: 1 });
-    await post(h.app, "/songs/compose", { text: "another gospel tune", seed: 2 });
+    await post(h.app, "/songs/compose", { text: "a church tune", seed: 1 });
+    await post(h.app, "/songs/compose", { text: "another church tune", seed: 2 });
     expect(h.writer.calls).toHaveLength(1);
     expect(h.briefer.calls).toHaveLength(3);
     expect(await h.bands.list()).toHaveLength(4);
+  });
+
+  test("a genre the request names outright, new to the library, is staffed before the one brief", async () => {
+    const h = await build({ briefer: gospelBriefer() });
+    const res = await post(h.app, "/songs/compose", { text: "a high energy gospel song", seed: 100 });
+    expect(res.status).toBe(200);
+    const { song } = SongResponseSchema.parse(await res.json());
+
+    expect(h.writer.calls.map((c) => c.genre)).toEqual(["gospel"]);
+    expect(h.briefer.calls).toHaveLength(1);
+    expect(h.briefer.calls[0]!.band.metadata.genre).toBe("gospel");
+    expect(h.briefer.calls[0]!.template.metadata?.genre).toBe("gospel");
+    expect(song.band.metadata.genre).toBe("gospel");
+    const trail = h.store.getTranscript().filter((t) => t.kind === "step").map((t) => t.text);
+    expect(trail).not.toContain("briefing again");
+    expect(trail.some((t) => t.startsWith("briefing again"))).toBe(false);
+    expect(trail.indexOf("no saved band plays gospel")).toBeLessThan(trail.indexOf("asking the model what this song should be…"));
   });
 });
 
@@ -604,7 +621,8 @@ describe("activity", () => {
 
   test("covers the new-genre detour and clears when the compose fails", async () => {
     const h = await build({ briefer: new ScriptedBriefer((input) => ({ ...defaultBrief(input), genres: ["gospel", "soul"] })) });
-    await post(h.app, "/songs/compose", { text: "gospel please" });
+    // "church" names no genre, so only the brief says gospel and the detour runs after it.
+    await post(h.app, "/songs/compose", { text: "church music please" });
     const trail = h.store.getTranscript().filter((t) => t.kind === "step").map((t) => t.text);
     // picking, briefing x2, form x2, recipe, bands x3, rebriefing x2, feedback, layout.
     expect(trail).toHaveLength(13);

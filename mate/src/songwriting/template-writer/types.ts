@@ -2,8 +2,11 @@ import type { Section } from "@aibleton/protocol";
 
 /** What a form is written for. */
 export interface TemplateRequest {
-  /** The genre as it will be filed (`metadata.genre`), e.g. "neo soul". */
-  genre: string;
+  /**
+   * The genre as it will be filed (`metadata.genre`), e.g. "neo soul" — or null for a form written
+   * only to hold a loop (a linked sound with no genre tags), filed under no genre.
+   */
+  genre: string | null;
   /** The tempo the song is pinned to (a linked sound's), or null to let the writer choose one for the genre. */
   bpm: number | null;
   /**

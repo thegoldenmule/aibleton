@@ -88,7 +88,9 @@ export async function fixtureSong(over: Partial<Song> = {}, briefer: ScriptedBri
     writeForm: async () => {
       throw new Error("fixtureSong's library has a funk form; no form should be written");
     },
-    layForm: async () => fixtureTemplate(),
+    layForm: () => fixtureTemplate(),
+    saveForm: async (template) => template,
+    seedBand: async () => fixtureBand(),
     now: () => 1_000,
     signal: new AbortController().signal,
   });
