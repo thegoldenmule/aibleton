@@ -1,5 +1,5 @@
-import { KEY_ROOTS, SongSchema, beatsPerBar, keyName } from "@aibleton/protocol";
-import type { KeyMode, MusicalKey, SampleSlot, Song, SoundKey, SpliceCandidate, TimeSignature } from "@aibleton/protocol";
+import { FULL_MIX_ROLE, KEY_ROOTS, SongSchema, anchorCandidate, beatsPerBar, keyName, songAnchor } from "@aibleton/protocol";
+import type { KeyMode, MusicalKey, SampleSlot, Song, SongAnchor, SoundKey, SpliceCandidate, TimeSignature } from "@aibleton/protocol";
 import { mapLimit } from "../core/async.ts";
 import type { Logger } from "../log.ts";
 import type { Sound, SplicePort } from "../ports/splice/types.ts";
@@ -49,9 +49,14 @@ export interface SlotContext {
   genres: string[];
   descriptors: string[];
   timeSignature: TimeSignature;
+  /** The sound the song is built on, when it has one: what the other parts are searched to fit. */
+  anchor?: SongAnchor;
+  /** True for a slot of the part that plays the anchor. */
+  playsAnchor?: boolean;
 }
 
 export function slotContext(song: Song, slot: SampleSlot): SlotContext {
+  const pinned = songAnchor(song);
   const track = song.plan.tracks.find((t) => t.partId === slot.partId);
   const part = song.band.parts.find((p) => p.id === slot.partId);
   const briefPart = song.brief.parts.find((p) => p.partId === slot.partId);
@@ -67,6 +72,7 @@ export function slotContext(song: Song, slot: SampleSlot): SlotContext {
     genres: song.brief.genres,
     descriptors: song.brief.descriptors,
     timeSignature: song.plan.timeSignature,
+    ...(pinned ? { anchor: pinned.anchor, playsAnchor: pinned.partId === slot.partId } : {}),
   };
 }
 
@@ -84,10 +90,11 @@ const INSTRUMENT: Record<string, string> = {
   strings: "strings loop",
   vocals: "vocal loop",
   fx: "fx loop",
+  [FULL_MIX_ROLE]: "songstarter loop",
 };
 
 /** Words in tags or file names that mark a sound as belonging to a role. */
-const ROLE_WORDS: Record<string, string[]> = {
+export const ROLE_WORDS: Record<string, string[]> = {
   drums: ["drums", "drum", "grooves", "breaks", "breakbeat", "kit"],
   percussion: ["percussion", "perc", "shaker", "conga", "bongo", "tambourine"],
   bass: ["bass", "sub"],
@@ -98,6 +105,7 @@ const ROLE_WORDS: Record<string, string[]> = {
   strings: ["strings", "violin", "cello", "viola"],
   vocals: ["vocals", "vocal", "vox"],
   fx: ["fx", "riser", "impact", "transition", "texture"],
+  [FULL_MIX_ROLE]: ["songstarter", "songstarters", "construction", "fullmix"],
 };
 
 const STOP_WORDS = new Set(["the", "and", "with", "for", "some", "that", "this", "very", "into", "over", "under"]);
@@ -270,6 +278,14 @@ function tagScore(ctx: SlotContext, sound: Pick<Sound, "tags">): number {
   return 5 * Math.min(1, overlap / 2);
 }
 
+/** What sharing the anchor's pack (MCP's label) is worth: sounds from one label are made to sit together. */
+export const SAME_PACK_SCORE = 8;
+
+function packScore(ctx: SlotContext, sound: Pick<Sound, "pack">): number {
+  const pack = ctx.anchor?.pack.trim().toLowerCase();
+  return pack && sound.pack.trim().toLowerCase() === pack ? SAME_PACK_SCORE : 0;
+}
+
 /** Score a sound for a slot; `hits` is how many of the slot's queries returned it. */
 export function scoreSound(ctx: SlotContext, sound: Sound, hits = 1): number {
   let score = bpmScore(sound, ctx.slot.bpm);
@@ -277,6 +293,7 @@ export function scoreSound(ctx: SlotContext, sound: Sound, hits = 1): number {
   score += barsScore(soundBars(sound, ctx.timeSignature), ctx.slot.loopBars);
   score += roleScore(ctx, sound);
   score += tagScore(ctx, sound);
+  score += packScore(ctx, sound);
   score += 3 * Math.min(2, Math.max(0, hits - 1));
   return Math.round(score * 10) / 10;
 }
@@ -322,7 +339,11 @@ export function rankCandidates(ctx: SlotContext, results: readonly (readonly Sou
 // ---- orchestration ---------------------------------------------------------
 
 export interface ResolveDeps {
-  splice: Pick<SplicePort, "searchSounds">;
+  /**
+   * `similarSounds` and `compatibleSounds` are what a song built on a sound searches with; a port
+   * without them (a test's fake) still resolves such a song, by text alone, with the pin kept.
+   */
+  splice: Pick<SplicePort, "searchSounds"> & Partial<Pick<SplicePort, "similarSounds" | "compatibleSounds">>;
   log: Logger;
   signal: AbortSignal;
   concurrency?: number;
@@ -358,11 +379,63 @@ function choosePick(slot: SampleSlot, candidates: SpliceCandidate[]): string | n
   return candidates[0]?.uuid ?? null;
 }
 
+/** The anchor as the resolver scores sounds. */
+function anchorSound(anchor: SongAnchor): Sound {
+  return {
+    uuid: anchor.uuid,
+    fileName: anchor.fileName,
+    bpm: anchor.bpm,
+    key: anchor.key,
+    durationSec: anchor.durationSec,
+    type: anchor.type,
+    pack: anchor.pack,
+    tags: anchor.tags,
+    url: anchor.url,
+  };
+}
+
+/** One search for one slot: what it asks (for the log line) and how. */
+interface SearchJob {
+  slotIndex: number;
+  what: string;
+  run: () => Promise<Sound[]>;
+}
+
+/**
+ * The searches for one slot. A plain slot asks Splice its short text queries. A song built on a
+ * sound searches around it: the slots of the part that plays it ask for sounds *like* it (its
+ * alternatives — the anchor itself is pinned, not searched for), and every other slot gives up its
+ * last text query for one asking Splice what fits *with* it. A compatible hit Splice would have to
+ * pitch to fit is dropped: nothing in Live will pitch it for us, so it would not fit as downloaded.
+ */
+function slotSearches(ctx: SlotContext, slotIndex: number, splice: ResolveDeps["splice"]): SearchJob[] {
+  const range = { bpmMin: ctx.slot.bpm.min, bpmMax: ctx.slot.bpm.max, type: "loop" as const };
+  const anchor = ctx.anchor;
+  if (anchor && ctx.playsAnchor) {
+    const similar = splice.similarSounds?.bind(splice);
+    return similar ? [{ slotIndex, what: `sounds like ${anchor.fileName}`, run: () => similar(anchor.uuid, { ...range, allowSamePack: true }) }] : [];
+  }
+  const compatible = anchor ? splice.compatibleSounds?.bind(splice) : undefined;
+  const queries = composeQueries(ctx).slice(0, compatible ? MAX_QUERIES_PER_SLOT - 1 : MAX_QUERIES_PER_SLOT);
+  const jobs: SearchJob[] = queries.map((query) => ({ slotIndex, what: JSON.stringify(query), run: () => splice.searchSounds(query, range) }));
+  if (anchor && compatible) {
+    const query = instrumentPhrase(ctx.role);
+    jobs.push({
+      slotIndex,
+      what: `${query} that fits ${anchor.fileName}`,
+      run: async () => (await compatible([anchor.uuid], { ...range, query })).filter((s) => s.pitchShift === null || s.pitchShift === 0),
+    });
+  }
+  return jobs;
+}
+
 /**
  * Search Splice for every slot (or just `deps.only`) and store ranked
  * candidates on the song. Free: nothing here spends a credit. `resolved`
  * (what is on disk) is left alone; a slot's pick survives when it is still
- * among the new candidates.
+ * among the new candidates. The anchor of a song built on a sound is put back
+ * first on its part's slots every time, re-read from the song on each call, so
+ * no search can lose it — unless its pack is banned: a ban is a ban.
  */
 export async function resolveSong(song: Song, deps: ResolveDeps): Promise<ResolveResult> {
   // The whole slot array goes back out; only the targets are searched and written into it.
@@ -370,9 +443,10 @@ export async function resolveSong(song: Song, deps: ResolveDeps): Promise<Resolv
   const targets = slots.map((slot, at) => ({ slot, at })).filter(({ slot }) => deps.only === undefined || deps.only.includes(slot.id));
   const contexts = targets.map(({ slot }) => slotContext(song, slot));
   // Jobs are ordered slot by slot, so slots finish roughly in order and can be published as they do.
-  const jobs = contexts.flatMap((ctx, slotIndex) => composeQueries(ctx).map((query) => ({ slotIndex, query })));
+  const perSlot = contexts.map((ctx, slotIndex) => slotSearches(ctx, slotIndex, deps.splice));
+  const jobs = perSlot.flat();
   const results: Sound[][][] = contexts.map(() => []);
-  const remaining = contexts.map((ctx) => composeQueries(ctx).length);
+  const remaining = perSlot.map((list) => list.length);
   const failedSlotIds: string[] = [];
   const withSlots = () => SongSchema.parse({ ...song, plan: { ...song.plan, slots } });
 
@@ -381,28 +455,35 @@ export async function resolveSong(song: Song, deps: ResolveDeps): Promise<Resolv
     const banned = deps.isBanned;
     const raw = results[slotIndex]!;
     const hits = banned ? raw.map((list) => list.filter((sound) => !banned(sound))) : raw;
+    const pin = ctx.playsAnchor && ctx.anchor && !banned?.(ctx.anchor) ? ctx.anchor : undefined;
     // Splice answered and the ban took all of it: that is "found nothing", not "found nothing usable".
     const allBanned = banned !== undefined && raw.some((list) => list.length > 0) && hits.every((list) => list.length === 0);
-    if (hits.length === 0 || allBanned) {
+    if (!pin && (hits.length === 0 || allBanned)) {
       failedSlotIds.push(ctx.slot.id);
       return;
     }
-    const candidates = rankCandidates(ctx, hits);
+    const ranked = rankCandidates(ctx, hits);
+    const candidates = pin
+      ? [anchorCandidate(pin, ctx.timeSignature, scoreSound(ctx, anchorSound(pin))), ...ranked.filter((c) => c.uuid !== pin.uuid)].slice(0, MAX_CANDIDATES)
+      : ranked;
     const found: SampleSlot = { ...ctx.slot, candidates, pickedUuid: choosePick(ctx.slot, candidates) };
     slots[targets[slotIndex]!.at] = found;
     if (deps.onSlot) await deps.onSlot(withSlots(), found);
   };
 
-  // Slots with no queries at all cannot be searched; report them up front.
-  for (let i = 0; i < contexts.length; i++) if (remaining[i] === 0) failedSlotIds.push(contexts[i]!.slot.id);
+  // A slot with nothing to search is failed up front — unless it plays the anchor, which needs no search to be found.
+  for (let i = 0; i < contexts.length; i++) {
+    if (remaining[i] !== 0) continue;
+    if (contexts[i]!.playsAnchor) await finishSlot(i);
+    else failedSlotIds.push(contexts[i]!.slot.id);
+  }
 
-  await mapLimit(jobs, deps.concurrency ?? SEARCH_CONCURRENCY, async ({ slotIndex, query }) => {
+  await mapLimit(jobs, deps.concurrency ?? SEARCH_CONCURRENCY, async ({ slotIndex, what, run }) => {
     if (deps.signal.aborted) throw new Error("aborted");
-    const { bpm } = contexts[slotIndex]!.slot;
     try {
-      results[slotIndex]!.push(await deps.splice.searchSounds(query, { bpmMin: bpm.min, bpmMax: bpm.max, type: "loop" }));
+      results[slotIndex]!.push(await run());
     } catch (err) {
-      deps.log.warn(`splice search failed for ${JSON.stringify(query)}: ${err instanceof Error ? err.message : String(err)}`);
+      deps.log.warn(`splice search failed for ${what}: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (--remaining[slotIndex]! === 0) await finishSlot(slotIndex);
   });
