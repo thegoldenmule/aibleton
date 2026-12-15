@@ -14,12 +14,33 @@ export interface Sound {
   pack: string;
   tags: string[];
   url: string;
+  /**
+   * The pack's own title ("under my skin - soulful rnb"). Only a looked-up sound has one: MCP's
+   * `pack` is really the label ("Origin Sound"), and the sample page is the one place that names
+   * the pack itself. Informational; bans still key on `pack`.
+   */
+  packTitle?: string;
 }
 
 export interface SearchOptions {
   bpmMin?: number;
   bpmMax?: number;
   type?: "loop" | "oneshot";
+}
+
+export interface SimilarOptions extends SearchOptions {
+  /** Splice caps results at two per pack unless this is set. */
+  allowSamePack?: boolean;
+}
+
+export interface CompatibleOptions extends SearchOptions {
+  /** Steers the results ("drum groove"); weakly, in practice. */
+  query?: string;
+}
+
+/** A sound that fits with the seeds, and how far Splice would pitch it to fit (0 = as it is). */
+export interface CompatibleSound extends Sound {
+  pitchShift: number | null;
 }
 
 export interface StackLayer {
@@ -56,6 +77,15 @@ export interface DownloadResult {
 export interface SplicePort {
   readonly kind: "mcp" | "stub";
   searchSounds(query: string, opts?: SearchOptions): Promise<Sound[]>;
+  /**
+   * The one sound a Splice sample link (or its bare 64-hex hash) names, or null when the link
+   * names no sample. Free. Throws only when Splice could not be asked at all.
+   */
+  lookupSound(ref: string): Promise<Sound | null>;
+  /** Sounds like this one (by MCP asset uuid). Free. */
+  similarSounds(uuid: string, opts?: SimilarOptions): Promise<Sound[]>;
+  /** Sounds that play well with these (1–16 asset uuids), best fit first. Free. */
+  compatibleSounds(seedUuids: string[], opts?: CompatibleOptions): Promise<CompatibleSound[]>;
   promptToStack(prompt: string, bpm: number): Promise<Stack>;
   createStack(seedUuid: string, bpm?: number): Promise<Stack>;
   /**

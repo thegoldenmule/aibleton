@@ -22,3 +22,4 @@ export * from "./song-edit.ts";
 export * from "./song-log.ts";
 export * from "./daw.ts";
 export * from "./sessions.ts";
+export * from "./splice-links.ts";

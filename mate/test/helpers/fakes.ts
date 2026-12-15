@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { ALL_CAPABILITIES } from "@aibleton/protocol";
 import type { AbletonCapabilities, DawState } from "@aibleton/protocol";
 import type { AbletonPort, CallContext } from "../../src/ports/ableton/types.ts";
-import type { DownloadResult, SearchOptions, Sound, SplicePort, Stack } from "../../src/ports/splice/types.ts";
+import type { CompatibleOptions, CompatibleSound, DownloadResult, SearchOptions, SimilarOptions, Sound, SplicePort, Stack } from "../../src/ports/splice/types.ts";
 
 export function makeSession(overrides: Partial<DawState["transport"]> = {}, capturedAt = 0): DawState {
   return {
@@ -113,6 +113,23 @@ export class FakeSplice implements SplicePort {
   async searchSounds(query: string, opts?: SearchOptions): Promise<Sound[]> {
     this.calls.push({ method: "searchSounds", args: [query, opts] });
     return this.search ? await this.search(query, opts) : [];
+  }
+  /** Sounds `lookupSound` answers, keyed by the link or hash it is asked with; anything else is null. */
+  readonly linked = new Map<string, Sound>();
+  /** Scripts `similarSounds` and `compatibleSounds`; both return nothing by default. */
+  similar: ((uuid: string, opts?: SimilarOptions) => Sound[]) | null = null;
+  compatible: ((seeds: string[], opts?: CompatibleOptions) => CompatibleSound[]) | null = null;
+  async lookupSound(ref: string): Promise<Sound | null> {
+    this.calls.push({ method: "lookupSound", args: [ref] });
+    return this.linked.get(ref) ?? null;
+  }
+  async similarSounds(uuid: string, opts?: SimilarOptions): Promise<Sound[]> {
+    this.calls.push({ method: "similarSounds", args: [uuid, opts] });
+    return this.similar ? this.similar(uuid, opts) : [];
+  }
+  async compatibleSounds(seedUuids: string[], opts?: CompatibleOptions): Promise<CompatibleSound[]> {
+    this.calls.push({ method: "compatibleSounds", args: [seedUuids, opts] });
+    return this.compatible ? this.compatible(seedUuids, opts) : [];
   }
   async promptToStack(prompt: string, bpm: number): Promise<Stack> {
     this.calls.push({ method: "promptToStack", args: [prompt, bpm] });

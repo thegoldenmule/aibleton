@@ -7,7 +7,18 @@ import { McpSpliceAdapter } from "./mcp.ts";
 import { FixtureSpliceAdapter } from "./stub.ts";
 import type { SplicePortResult } from "./types.ts";
 
-export type { SplicePort, SplicePortResult, Sound, Stack, StackLayer, DownloadResult, SearchOptions } from "./types.ts";
+export type {
+  SplicePort,
+  SplicePortResult,
+  Sound,
+  Stack,
+  StackLayer,
+  DownloadResult,
+  SearchOptions,
+  SimilarOptions,
+  CompatibleOptions,
+  CompatibleSound,
+} from "./types.ts";
 export { FixtureSpliceAdapter } from "./stub.ts";
 export { McpSpliceAdapter } from "./mcp.ts";
 

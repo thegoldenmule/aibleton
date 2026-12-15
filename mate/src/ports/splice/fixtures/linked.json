@@ -1,0 +1,14 @@
+[
+  {
+    "uuid": "59f4bc17-1008-42f3-805d-85db907c2e01",
+    "fileName": "OS_UMS_133_songstarter_closure_C#m.wav",
+    "bpm": 133,
+    "key": { "root": "C#", "mode": "minor" },
+    "durationSec": 14.4,
+    "type": "loop",
+    "pack": "Origin Sound",
+    "packTitle": "under my skin - soulful rnb",
+    "tags": ["soul", "rnb", "neo soul", "songstarters"],
+    "url": "https://splice.com/sounds/sample/c25391e1492d01ef0889bca60f342b7dd69b18512c1dd24a6c5b8522fe54f58c/os-ums-133-songstarter-closure-c-m-wav"
+  }
+]

@@ -1,5 +1,5 @@
 import type { KeyRoot } from "@aibleton/protocol";
-import type { Sound, SoundKey, Stack, StackLayer } from "./types.ts";
+import type { CompatibleSound, Sound, SoundKey, Stack, StackLayer } from "./types.ts";
 
 /**
  * Splice's MCP server returns markdown, not JSON. These parsers are line-oriented and
@@ -108,6 +108,27 @@ export function parseSearchResults(md: string): Sound[] {
     if (block.layerType !== null) continue;
     const sound = soundFromBlock(block.title, block.body);
     if (sound) sounds.push(sound);
+  }
+  return sounds;
+}
+
+/**
+ * Parse the `find_compatible_sounds` result: search blocks, each with one extra line saying how
+ * Splice would pitch it to fit the seeds (captured 2026-12-14):
+ *   ### 2. pe_insp110_desmond_chrd_Em.wav
+ *   **Fits when pitched -3 semitones** (to c#)        or  **Fits at its original pitch** (c#)
+ *   BPM: 110 | Key: e minor | ...                         (then as in search)
+ * A block without that line has a null shift rather than a guessed 0.
+ */
+export function parseCompatibleResults(md: string): CompatibleSound[] {
+  const sounds: CompatibleSound[] = [];
+  for (const block of blocks(md)) {
+    if (block.layerType !== null) continue;
+    const sound = soundFromBlock(block.title, block.body);
+    if (!sound) continue;
+    const pitched = block.body.match(/pitched\s+([+-]?\d+)\s+semitones?/i)?.[1];
+    const pitchShift = pitched !== undefined ? Number.parseInt(pitched, 10) : /original pitch/i.test(block.body) ? 0 : null;
+    sounds.push({ ...sound, pitchShift });
   }
   return sounds;
 }
