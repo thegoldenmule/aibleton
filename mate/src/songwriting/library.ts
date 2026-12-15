@@ -15,6 +15,7 @@ import { newId } from "../core/commands.ts";
 import { bandName, templateName } from "../core/naming.ts";
 import { defaultSections, generateForm } from "../core/generator.ts";
 import type { RecipeBook } from "../core/recipes.ts";
+import type { TemplateRequest, TemplateWriter } from "./template-writer/types.ts";
 
 /**
  * Staffing a band and laying out a form, once each. The generators beside them
@@ -178,6 +179,37 @@ export function layTemplate(opts: GenerateTemplateRequest, deps: LayTemplateDeps
     createdAt: at,
   };
   const checked = TemplateSchema.safeParse(draft);
+  if (!checked.success) throw new GeneratedInvalidError("template", checked.error.issues);
+  return checked.data;
+}
+
+export interface WriteTemplateDeps {
+  writer: TemplateWriter;
+  /** The only clock; `createdAt` and the fallback name both come from it. */
+  now: () => number;
+  /** Abandons the model call. */
+  signal: AbortSignal;
+}
+
+/**
+ * Write a form for a genre: the writer decides its shape and section briefs (every occurrence
+ * holding `request.loopBars` whole), this mints the id, names it when the writer did not, files it
+ * under the genre and validates it. Slow with the model writer. Unsaved, like `layTemplate`.
+ * @throws ModelRefusedError, whatever the writer throws, GeneratedInvalidError
+ */
+export async function writeTemplate(request: TemplateRequest, deps: WriteTemplateDeps): Promise<Template> {
+  const draft = await deps.writer.write(request, deps.signal);
+  const at = deps.now();
+  const template: Template = {
+    id: newId("tpl"),
+    name: draft.name ?? templateName(at),
+    form: draft.form,
+    sections: draft.sections,
+    ...(draft.bpm !== null ? { bpm: draft.bpm } : {}),
+    metadata: { genre: request.genre },
+    createdAt: at,
+  };
+  const checked = TemplateSchema.safeParse(template);
   if (!checked.success) throw new GeneratedInvalidError("template", checked.error.issues);
   return checked.data;
 }

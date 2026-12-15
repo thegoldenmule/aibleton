@@ -20,6 +20,12 @@ const TemplateShape = z.object({
   form: FormStringSchema,
   sections: z.record(z.string(), SectionSchema),
   bpm: z.number().positive().optional(),
+  /**
+   * Free-form tags, as on a band. `genre` is the conventional key: the genre a form was written
+   * for, which is what compose fits a form to a request by. Optional, so every record saved
+   * before forms had a genre still parses — and such a form fits only a request with no genre.
+   */
+  metadata: z.record(z.string(), z.string()).optional(),
   /** The seed this form was rolled from. See `BandSchema.seed` — same rule, same reason. */
   seed: z.number().int().optional(),
   createdAt: z.number(),
@@ -57,3 +63,8 @@ export const TemplateSchema = TemplateShape.superRefine((template, ctx) => {
   }
 });
 export type Template = z.infer<typeof TemplateSchema>;
+
+/** The genre a form was written for, or null for one saved without (every form laid by hand or rolled). */
+export function templateGenre(template: Pick<Template, "metadata">): string | null {
+  return template.metadata?.genre ?? null;
+}
